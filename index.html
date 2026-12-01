@@ -752,7 +752,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     var plan = L.orderPlan(state.meds, state.settings);
     var hint = plan.hint !== 'none' ? '<div class="banner ' + (plan.hint === 'urgent' ? 'bad' : 'warn') + '"><div><strong>' + (plan.hint === 'urgent' ? 'Nachbestellung nötig' : 'Sammelbestellung sinnvoll') + '</strong>' + (plan.urgent.length + plan.bundle.length) + ' Präparate haben die Schwelle bzw. das Bestellfenster erreicht.</div><button class="btn" data-act="runFinishOrder">Zur Bestellliste</button></div>' : '';
     return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Durchgang fertig</h2><span class="sub">' + done + ' gebucht, ' + skipped + ' übersprungen' + (short ? ', ' + short + ' mit Fehlmenge' : '') + '</span></div>' + hint + '<div class="table">' + rows + '</div>' +
-      '<div class="row"><button class="btn" data-act="runBackToLast">← Zurück</button><span class="grow"></span><button class="btn primary" data-act="runFinish">Durchgang beenden</button></div></section>';
+      '<div class="row"><button class="btn" data-act="runBackToLast">← Zurück</button><span class="grow"></span><button class="btn primary" data-act="runFinish">Fertig</button></div></section>';
   }
 
   /* ---------- Reiter: Medikamente ---------- */
@@ -972,8 +972,12 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   function advance() {
     var run = state.run; resetCard();
     run.idx++;
-    if (run.idx >= run.queue.length) { run.idx = run.queue.length - 1; run.finished = true; }
+    if (run.idx >= run.queue.length) { run.idx = run.queue.length - 1; run.finished = true; markRunDone(run); }
     save(); render(); window.scrollTo(0, 0);
+  }
+  function markRunDone(run) {
+    var done = 0; for (var k in run.results) if (run.results[k].status === 'done') done++;
+    state.lastRun = { ts: Date.now(), days: run.days, done: done };
   }
   function revertEntry(e) {
     if (e.reverted) return;
@@ -1037,10 +1041,9 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     runBackToLast: function () { var run = state.run; run.finished = false; run.idx = run.queue.length - 1; resetCard(); save(); render(); },
     runAbort: function () { askConfirm('Durchgang abbrechen?', 'Bereits gebuchte Präparate bleiben gebucht. Du kannst später einen neuen Durchgang starten.', 'Abbrechen und beenden', true, function () { state.run = null; save(); render(); }); },
     runFinish: function () {
-      var run = state.run, done = 0; for (var k in run.results) if (run.results[k].status === 'done') done++;
-      state.lastRun = { ts: Date.now(), days: run.days, done: done }; state.run = null; ui.orderSel = null; save(); go('overview'); showToast('Durchgang beendet');
+      markRunDone(state.run); state.run = null; ui.orderSel = null; save(); go('overview'); showToast('Durchgang abgeschlossen');
     },
-    runFinishOrder: function () { var run = state.run; state.lastRun = { ts: Date.now(), days: run.days }; state.run = null; ui.orderSel = null; save(); go('order'); },
+    runFinishOrder: function () { markRunDone(state.run); state.run = null; ui.orderSel = null; save(); go('order'); },
 
     photoPickMed: function (d) { ui.photoTarget = { id: d.id }; document.getElementById('photoInput').click(); },
     photoPickDraft: function () { ui.photoTarget = { draft: true }; document.getElementById('photoInput').click(); },
