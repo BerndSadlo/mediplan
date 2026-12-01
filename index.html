@@ -158,7 +158,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px 16px 48px; display: flex
 /* Formulare */
 label.field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: .95rem; }
 label.field > span.hint { font-weight: 400; color: var(--muted); font-size: .85rem; }
-input[type=text], input[type=email], input[type=number], textarea, select {
+input[type=text], input[type=email], input[type=password], input[type=number], textarea, select {
   min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: var(--surface); color: var(--ink); width: 100%;
 }
 textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9rem; }
@@ -234,6 +234,10 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
 .banner.outlook .dot { font-size: .8em; margin-right: 4px; }
 .banner.outlook .dot.short { color: #e0301e; }
 .banner.outlook .dot.low { color: #e8b923; }
+
+.chips { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
+details ol { margin: 6px 0 6px 18px; padding: 0; }
 
 </style>
 </head>
@@ -599,6 +603,282 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
 
 </script>
 <script>
+/* Automatische, verschluesselte Sicherung in ein privates GitHub-Repository.
+   Verschluesselung: AES-GCM 256, Schluessel per PBKDF2 (SHA-256) aus der Passphrase. Zugriff ueber die GitHub Contents API.
+   Zwei Dateien im Repo: data.enc.json (Zustand ohne Fotos) und photos.enc.json (Fotos). Beide sind Huellen {v, salt, iv, savedAt, ct}. */
+(function (root) {
+  'use strict';
+  var FILE_DATA = 'data.enc.json', FILE_PHOTOS = 'photos.enc.json', ITER = 250000, DEBOUNCE = 4000;
+  var te = new TextEncoder(), td = new TextDecoder();
+
+  function err(code, message) { var e = new Error(message); e.code = code; return e; }
+  function toB64(bytes) { var s = '', i; for (i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
+  function fromB64(str) { var bin = atob(str), out = new Uint8Array(bin.length), i; for (i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; }
+  function sha256hex(subtle, text) {
+    return subtle.digest('SHA-256', te.encode(text)).then(function (buf) {
+      return Array.prototype.map.call(new Uint8Array(buf), function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join('');
+    });
+  }
+
+  /* ---------- Verschluesselung ---------- */
+  function deriveKey(subtle, pass, salt, iter) {
+    return subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey']).then(function (km) {
+      return subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: iter, hash: 'SHA-256' }, km, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    });
+  }
+  /* savedAt wird als zusaetzliche authentifizierte Angabe mitgegeben: eine veraenderte Zeitangabe macht die Datei unlesbar. */
+  function seal(subtle, key, plain, saltB64, savedAt, random) {
+    var iv = random(12);
+    return subtle.encrypt({ name: 'AES-GCM', iv: iv, additionalData: te.encode(String(savedAt)) }, key, te.encode(plain)).then(function (ct) {
+      return JSON.stringify({ v: 1, kdf: 'PBKDF2-SHA256', iter: ITER, salt: saltB64, iv: toB64(iv), savedAt: savedAt, ct: toB64(new Uint8Array(ct)) });
+    });
+  }
+  function parseEnvelope(text) {
+    var o;
+    try { o = JSON.parse(text); } catch (e) { throw err('format', 'Die Sicherungsdatei auf GitHub ist nicht lesbar'); }
+    if (!o || o.v !== 1 || !o.ct || !o.iv || !o.salt) throw err('format', 'Die Sicherungsdatei auf GitHub hat ein unbekanntes Format');
+    return o;
+  }
+  function open(subtle, key, envl) {
+    return subtle.decrypt({ name: 'AES-GCM', iv: fromB64(envl.iv), additionalData: te.encode(String(envl.savedAt)) }, key, fromB64(envl.ct)).then(
+      function (buf) { return td.decode(buf); },
+      function () { throw err('badpass', 'Die Passphrase passt nicht zur Sicherung auf GitHub (oder die Datei wurde verändert).'); }
+    );
+  }
+
+  /* ---------- Abgleich ---------- */
+  /* env: { cfg, saveCfg, fetch, subtle, random, snapshot(), adopt(remote), canAdopt(), onStatus(st, conflict), fmtTime(ts), now(), debounce }
+     snapshot() -> { savedAt, data (JSON-Text ohne Fotos), photos (Objekt id -> Datenadresse) }
+     adopt({ savedAt, data, photos }) uebernimmt den Stand von GitHub. */
+  function create(env) {
+    var cfg = env.cfg, subtle = env.subtle, doFetch = env.fetch;
+    var random = env.random || function (n) { return root.crypto.getRandomValues(new Uint8Array(n)); };
+    var now = env.now || function () { return Date.now(); };
+    var setT = env.setTimeout || function (f, ms) { return root.setTimeout(f, ms); };
+    var clearT = env.clearTimeout || function (t) { root.clearTimeout(t); };
+    var st = { state: 'off', msg: '', at: 0 };
+    var conflict = null, keyCache = null, chain = Promise.resolve(), timer = null, retry = null;
+
+    function active() { return !!(cfg.enabled && cfg.repo && cfg.token && cfg.pass); }
+    function setStatus(state, msg, code) { st = { state: state, msg: msg || '', at: now(), code: code || null }; if (env.onStatus) env.onStatus(st, conflict); }
+    function okStatus(extra) { cfg.lastOk = now(); env.saveCfg(); setStatus('ok', (extra ? extra + ' ' : '') + 'Zuletzt gesichert um ' + env.fmtTime(cfg.lastOk) + ' Uhr.'); }
+    function persistMeta() { env.saveCfg(); }
+
+    /* ----- GitHub Contents API ----- */
+    function api(method, path, opts) {
+      opts = opts || {};
+      var headers = { Authorization: 'Bearer ' + cfg.token, Accept: opts.raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' };
+      var init = { method: method, headers: headers, cache: 'no-store' };
+      if (opts.body) { init.body = JSON.stringify(opts.body); headers['Content-Type'] = 'application/json'; }
+      return doFetch('https://api.github.com/repos/' + cfg.repo + '/contents/' + path, init).then(null, function () { throw err('offline', 'Keine Verbindung zu GitHub.'); });
+    }
+    function classify(res) {
+      return res.text().then(function (t) {
+        var msg = ''; try { msg = JSON.parse(t).message || ''; } catch (e) { /* kein JSON */ }
+        var rem = res.headers && res.headers.get ? res.headers.get('x-ratelimit-remaining') : null;
+        if (res.status === 401) throw err('auth', 'Das Token ist ungültig oder abgelaufen.');
+        if (res.status === 403 && rem === '0') throw err('rate', 'GitHub-Anfragelimit erreicht. Es wird später erneut versucht.');
+        if (res.status === 403) throw err('perm', 'Zugriff verweigert. Das Token braucht für dieses Repository die Berechtigung „Contents: Read and write“.');
+        if (res.status === 404) throw err('repo', 'Repository nicht gefunden oder das Token hat dafür keinen Zugriff.');
+        if (res.status === 409 || res.status === 422) throw err('conflict', msg || 'Versionskonflikt');
+        throw err('http', 'GitHub antwortet mit Fehler ' + res.status + '.');
+      });
+    }
+    function list() {
+      return api('GET', '').then(function (res) {
+        if (res.status === 200) return res.json().then(function (arr) { var m = {}; (Array.isArray(arr) ? arr : []).forEach(function (x) { m[x.name] = x.sha; }); return m; });
+        if (res.status === 404) return res.text().then(function (t) { if (/empty/i.test(t)) return {}; throw err('repo', 'Repository nicht gefunden oder das Token hat dafür keinen Zugriff.'); });
+        return classify(res);
+      });
+    }
+    function get(name) {
+      return api('GET', name, { raw: true }).then(function (res) {
+        if (res.status === 200) return res.text();
+        if (res.status === 404) return null;
+        return classify(res);
+      });
+    }
+    function put(name, text, sha, message) {
+      var body = { message: message, content: toB64(te.encode(text)) };
+      if (sha) body.sha = sha;
+      return api('PUT', name, { body: body }).then(function (res) {
+        if (res.status === 200 || res.status === 201) return res.json().then(function (j) { return j && j.content ? j.content.sha : null; });
+        return classify(res);
+      });
+    }
+
+    /* ----- Schluessel ----- */
+    function keyFor(saltB64, iter) {
+      var id = cfg.pass + '|' + saltB64 + '|' + iter;
+      if (keyCache && keyCache.id === id) return Promise.resolve(keyCache.key);
+      return deriveKey(subtle, cfg.pass, fromB64(saltB64), iter).then(function (k) { keyCache = { id: id, key: k }; return k; });
+    }
+    function ensureSalt() { if (!cfg.salt) { cfg.salt = toB64(random(16)); persistMeta(); } return cfg.salt; }
+
+    /* ----- Hochladen ----- */
+    function stamp() { var d = new Date(now()); return d.toISOString().slice(0, 16).replace('T', ' '); }
+    function doPush(local, retried) {
+      setStatus('busy', 'Sichere …');
+      return keyFor(ensureSalt(), ITER).then(function (key) {
+        var photosJson = JSON.stringify(local.photos || {});
+        return sha256hex(subtle, photosJson).then(function (sig) {
+          var needPhotos = sig !== cfg.photosSig && (photosJson !== '{}' || !!cfg.photosSig);
+          var photosStep = !needPhotos ? Promise.resolve() : seal(subtle, key, photosJson, cfg.salt, local.savedAt, random).then(function (text) {
+            return put(FILE_PHOTOS, text, cfg.shaPhotos, 'Fotos ' + stamp()).then(function (sha) { cfg.shaPhotos = sha; cfg.photosSig = sig; persistMeta(); });
+          });
+          return photosStep.then(function () {
+            return seal(subtle, key, local.data, cfg.salt, local.savedAt, random);
+          }).then(function (text) {
+            return put(FILE_DATA, text, cfg.shaData, 'Sicherung ' + stamp());
+          }).then(function (sha) {
+            cfg.shaData = sha; cfg.lastSynced = local.savedAt; persistMeta();
+            okStatus('');
+            if (env.snapshot().savedAt !== local.savedAt) changed();
+            return 'pushed';
+          });
+        });
+      }).then(null, function (e) {
+        if (e.code === 'conflict' && !retried) return checkInner(true);
+        throw e;
+      });
+    }
+
+    /* ----- Uebernehmen ----- */
+    function toConflict(R, L, passOk) {
+      conflict = { remoteAt: R, localAt: L, passOk: passOk };
+      setStatus('conflict', 'Auf GitHub liegt ein anderer Stand als auf diesem Gerät. Bitte entscheiden, welcher gelten soll.');
+      return 'conflict';
+    }
+    function loadRemote(files, envl) {
+      return keyFor(envl.salt, envl.iter || ITER).then(function (key) {
+        return open(subtle, key, envl).then(function (dataTxt) {
+          var photosP = !files[FILE_PHOTOS] ? Promise.resolve({}) : get(FILE_PHOTOS).then(function (pt) {
+            if (pt == null) return {};
+            return open(subtle, key, parseEnvelope(pt)).then(function (t) {
+              try { return JSON.parse(t); } catch (e) { throw err('format', 'Die Foto-Datei auf GitHub ist nicht lesbar.'); }
+            });
+          });
+          return photosP.then(function (photos) { return { data: dataTxt, photos: photos }; });
+        });
+      });
+    }
+    function adoptRemote(files, envl, L) {
+      return loadRemote(files, envl).then(function (rem) {
+        if (env.snapshot().savedAt !== L) return toConflict(envl.savedAt, env.snapshot().savedAt, true);   /* waehrenddessen lokal geaendert */
+        if (env.canAdopt && !env.canAdopt()) { setStatus('idle', 'Auf GitHub liegt ein neuerer Stand. Er wird geladen, sobald das offene Fenster geschlossen ist.'); return 'deferred'; }
+        return sha256hex(subtle, JSON.stringify(rem.photos || {})).then(function (sig) {
+          env.adopt({ savedAt: envl.savedAt, data: rem.data, photos: rem.photos || {} });
+          cfg.salt = envl.salt; cfg.lastSynced = envl.savedAt; cfg.shaData = files[FILE_DATA]; cfg.shaPhotos = files[FILE_PHOTOS] || null; cfg.photosSig = files[FILE_PHOTOS] ? sig : null;
+          conflict = null; persistMeta();
+          okStatus('Stand von GitHub geladen.');
+          return 'adopted';
+        });
+      });
+    }
+
+    /* ----- Abgleich beim Start / beim Zurueckkehren in die App ----- */
+    function checkInner(retried) {
+      if (!active()) { setStatus('off', ''); return Promise.resolve('off'); }
+      setStatus('busy', 'Prüfe GitHub …');
+      return list().then(function (files) {
+        cfg.shaData = files[FILE_DATA] || null; cfg.shaPhotos = files[FILE_PHOTOS] || null; persistMeta();
+        var local = env.snapshot(), L = local.savedAt || 0, S = cfg.lastSynced || 0;
+        if (!files[FILE_DATA]) {
+          if (L > 0) return doPush(local, retried);
+          okStatus('Noch keine Sicherung auf GitHub. Sie wird bei der ersten Änderung angelegt.');
+          return 'empty';
+        }
+        return get(FILE_DATA).then(function (txt) {
+          if (txt == null) throw err('format', 'Die Sicherungsdatei auf GitHub fehlt.');
+          var envl = parseEnvelope(txt), R = envl.savedAt || 0;
+          if (R === L) { cfg.lastSynced = R; persistMeta(); conflict = null; okStatus('Stand ist aktuell.'); return 'ok'; }
+          var remoteChanged = R !== S, localChanged = L !== S;
+          if (remoteChanged && !localChanged) return adoptRemote(files, envl, L);
+          if (!remoteChanged && localChanged) return doPush(local, retried);
+          /* beide Seiten geaendert: Entscheidung noetig. Passt die Passphrase zur Datei auf GitHub? */
+          return keyFor(envl.salt, envl.iter || ITER).then(function (key) { return open(subtle, key, envl).then(function () { return true; }, function () { return false; }); })
+            .then(function (passOk) { return toConflict(R, L, passOk); });
+        });
+      });
+    }
+
+    /* ----- serialisierte Ausfuehrung, Fehlerbehandlung ----- */
+    function fail(e) {
+      var code = e && e.code ? e.code : 'http';
+      setStatus('error', (e && e.message) || 'Unbekannter Fehler', code);
+      if (code === 'offline' || code === 'rate') { clearT(retry); retry = setT(function () { retry = null; pushNow(); }, code === 'rate' ? 120000 : 30000); }
+      return 'error';
+    }
+    function run(fn) {
+      var p = chain.then(fn).then(null, fail);
+      chain = p.then(null, function () { /* Kette bleibt intakt */ });
+      return p;
+    }
+    function check() { clearT(retry); return run(function () { return checkInner(false); }); }
+    function pushNow() {
+      clearT(timer); timer = null;
+      return run(function () {
+        if (!active() || conflict) return 'off';
+        var local = env.snapshot();
+        if (local.savedAt === (cfg.lastSynced || 0)) { okStatus(''); return 'ok'; }
+        return doPush(local, false);
+      });
+    }
+    function changed() {
+      if (!active() || conflict) return;
+      setStatus('pending', 'Änderung wird gesichert …');
+      clearT(timer); timer = setT(function () { timer = null; pushNow(); }, env.debounce != null ? env.debounce : DEBOUNCE);
+    }
+    function flush() { if (timer) return pushNow(); return Promise.resolve('idle'); }
+
+    /* ----- Entscheidung bei Konflikt / manuelles Erzwingen ----- */
+    function pullForce() {
+      return run(function () {
+        if (!active()) throw err('config', 'Die Sicherung ist nicht eingerichtet.');
+        setStatus('busy', 'Lade von GitHub …');
+        return list().then(function (files) {
+          if (!files[FILE_DATA]) throw err('format', 'Auf GitHub liegt noch keine Sicherung.');
+          return get(FILE_DATA).then(function (txt) {
+            var envl = parseEnvelope(txt);
+            return loadRemote(files, envl).then(function (rem) {
+              return sha256hex(subtle, JSON.stringify(rem.photos || {})).then(function (sig) {
+                env.adopt({ savedAt: envl.savedAt, data: rem.data, photos: rem.photos || {} });
+                cfg.salt = envl.salt; cfg.lastSynced = envl.savedAt; cfg.shaData = files[FILE_DATA]; cfg.shaPhotos = files[FILE_PHOTOS] || null; cfg.photosSig = files[FILE_PHOTOS] ? sig : null;
+                conflict = null; persistMeta(); okStatus('Stand von GitHub geladen.');
+                return 'adopted';
+              });
+            });
+          });
+        });
+      });
+    }
+    function pushForce() {
+      return run(function () {
+        if (!active()) throw err('config', 'Die Sicherung ist nicht eingerichtet.');
+        setStatus('busy', 'Lade hoch …');
+        return list().then(function (files) {
+          cfg.shaData = files[FILE_DATA] || null; cfg.shaPhotos = files[FILE_PHOTOS] || null;
+          conflict = null;
+          var local = env.snapshot();
+          if (!local.savedAt) local.savedAt = now();
+          return doPush(local, true);
+        });
+      });
+    }
+    function forgetKey() { keyCache = null; }
+    function reset() { clearT(timer); clearT(retry); timer = null; retry = null; conflict = null; keyCache = null; setStatus('off', ''); }
+
+    return { check: check, changed: changed, flush: flush, pushNow: pushNow, pullForce: pullForce, pushForce: pushForce, forgetKey: forgetKey, reset: reset, active: active,
+      status: function () { return st; }, conflict: function () { return conflict; } };
+  }
+
+  var api = { create: create, FILE_DATA: FILE_DATA, FILE_PHOTOS: FILE_PHOTOS, ITER: ITER, deriveKey: deriveKey, seal: seal, open: open, parseEnvelope: parseEnvelope, toB64: toB64, fromB64: fromB64 };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.MediSync = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
 /* Medikationsplaner: Oberflaeche. Zustand liegt lokal im Browser (localStorage), keine Server, keine Cloud. */
 (function () {
   'use strict';
@@ -632,7 +912,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   /* ---------- Speicher ---------- */
   var storeOk = true;
   function freshState() {
-    return { v: 1, meds: clone(SEED).map(function (m) { m.packSize = null; m.stock = null; m.photo = null; return m; }), settings: clone(DEFAULT_SETTINGS), log: [], run: null, lastRun: null, lastExport: null };
+    return { v: 1, meds: clone(SEED).map(function (m) { m.packSize = null; m.stock = null; m.photo = null; return m; }), settings: clone(DEFAULT_SETTINGS), log: [], run: null, lastRun: null, lastExport: null, savedAt: 0 };
   }
   function normalize(s) {
     var f = freshState();
@@ -644,20 +924,25 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
         for (var i = 0; i < SEED.length; i++) if (SEED[i].id === m.id) { if (SEED[i].substance) m.substance = SEED[i].substance; if (SEED[i].brand) m.brand = SEED[i].brand; }
       }
     });
-    s.run = s.run || null; s.lastRun = s.lastRun || null; s.lastExport = s.lastExport || null; s.v = 1;
+    s.run = s.run || null; s.lastRun = s.lastRun || null; s.lastExport = s.lastExport || null; s.savedAt = Number(s.savedAt) || 0; s.v = 1;
     return s;
   }
   function loadState() {
     try { var r = localStorage.getItem(KEY); if (r) return normalize(JSON.parse(r)); } catch (e) { storeOk = false; }
     return null;
   }
-  function save() {
+  function persistRaw() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); storeOk = true; } catch (e) { storeOk = false; }
+  }
+  function save() {
+    state.savedAt = Math.max(Date.now(), (state.savedAt || 0) + 1);
+    persistRaw();
+    if (Sync) Sync.changed();
   }
   var state = loadState() || freshState();
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* optional */ }
 
-  var ui = { tab: 'overview', sub: 'general', modal: null, confirmFn: null, orderSel: null, orderPacks: {}, runDays: null, custom: false, customVal: '', photoTarget: null, importText: '' };
+  var ui = { tab: 'overview', sub: 'general', modal: null, confirmFn: null, orderSel: null, orderPacks: {}, runDays: null, custom: false, customVal: '', photoTarget: null, importText: '', syncForm: {} };
 
   /* ---------- Kleine UI-Bausteine ---------- */
   var CHIP = { urgent: ['▲', 'Jetzt bestellen'], bundle: ['◆', 'Mitbestellen'], ok: ['●', 'Ausreichend'], unknown: ['○', 'Bestand fehlt'], none: ['–', 'Nicht geführt'] };
@@ -691,7 +976,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     var u = urgentCount();
     var who = state.settings.patient ? esc(state.settings.patient) + ' \u00b7 ' : '';
     return '<header class="top"><div class="brand"><div class="brand-name"><div class="logo" aria-hidden="true"><i></i></div><div><h1>Medikationsplaner</h1><div class="sub">' + who + 'Stand ' + today() + '</div></div></div>' +
-      '<span class="chip ' + (u ? 'urgent' : 'ok') + '">' + (u ? CHIP.urgent[0] + ' ' + u + ' unter Schwelle' : CHIP.ok[0] + ' Best\u00e4nde ohne Warnung') + '</span></div>' +
+      '<span class="chips"><span class="chip ' + (u ? 'urgent' : 'ok') + '">' + (u ? CHIP.urgent[0] + ' ' + u + ' unter Schwelle' : CHIP.ok[0] + ' Best\u00e4nde ohne Warnung') + '</span>' + syncChipHtml() + '</span></div>' +
       '<nav class="tabs" aria-label="Bereiche">' + tabs.map(function (t) {
         var badge = (t[0] === 'order' && u) ? '<span class="badge">' + u + '</span>' : '';
         return '<button class="tab' + (t[0] === 'fill' ? ' tab-fill' : '') + '" data-act="tab" data-tab="' + t[0] + '"' + (ui.tab === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + badge + '</button>';
@@ -718,8 +1003,10 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     }
     var unknown = state.meds.filter(function (m) { return L.status(m, s).level === 'unknown'; }).length;
     if (unknown) out.push('<div class="banner info"><div><strong>Für ' + unknown + ' Präparate fehlt der Bestand</strong>Packungsgröße und Bestand beim jeweiligen Präparat eintragen, dann rechnet die App mit.</div><button class="btn" data-act="tab" data-tab="plan">Bestände erfassen</button></div>');
+    if (Sync && syncCfg.enabled && (Sync.status().state === 'error' || Sync.status().state === 'conflict')) out.push('<div class="banner bad"><div><strong>Automatische Sicherung: ' + (Sync.status().state === 'conflict' ? 'Entscheidung nötig' : 'Fehler') + '</strong>' + esc(Sync.status().msg) + '</div><button class="btn" data-act="toBackup">Zur Sicherung</button></div>');
     var age = state.lastExport ? Math.floor((Date.now() - state.lastExport) / 864e5) : null;
-    if (age === null || age > 14) out.push('<div class="banner warn"><div><strong>' + (age === null ? 'Noch keine Sicherung' : 'Letzte Sicherung vor ' + age + ' Tagen') + '</strong>Die Daten liegen nur auf diesem Gerät.</div><button class="btn" data-act="tab" data-tab="settings">Sicherung erstellen</button></div>');
+    var syncRecent = syncCfg.enabled && syncCfg.lastOk && Date.now() - syncCfg.lastOk < 14 * 864e5;
+    if ((age === null || age > 14) && !syncRecent) out.push('<div class="banner warn"><div><strong>' + (age === null ? 'Noch keine Sicherung' : 'Letzte Sicherung vor ' + age + ' Tagen') + '</strong>Die Daten liegen nur auf diesem Gerät.</div><button class="btn" data-act="tab" data-tab="settings">Sicherung erstellen</button></div>');
 
     var run = state.run, runCard;
     if (run && !run.finished) {
@@ -971,7 +1258,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       numField('Bestellmenge deckt (Tage)', 'targetDays', 'Packungszahl wird daraus vorgeschlagen.') + '</div></section>';
   }
   function viewBackup() {
-    return '<section class="card stack"><h2>Sicherung</h2><p class="muted">Die Daten liegen nur in diesem Browser. Eine Sicherung als Datei (z. B. in iCloud Drive speichern) schützt vor Verlust.</p><div class="row"><button class="btn primary" data-act="exportShare">Sicherung als Datei</button><button class="btn" data-act="exportCopy">Sicherung als Text kopieren</button></div>' +
+    return viewSync() + '<section class="card stack"><h2>Sicherung als Datei</h2><p class="muted">Die Daten liegen nur in diesem Browser. Eine Sicherung als Datei (z. B. in iCloud Drive speichern) schützt vor Verlust.</p><div class="row"><button class="btn primary" data-act="exportShare">Sicherung als Datei</button><button class="btn" data-act="exportCopy">Sicherung als Text kopieren</button></div>' +
       '<label class="field">Sicherung wiederherstellen (Datei oder Text)<input type="file" id="importFile" accept=".json,application/json"><textarea id="importText" data-import="1" placeholder="Sicherungstext hier einfügen" rows="3">' + esc(ui.importText) + '</textarea></label><div class="row"><button class="btn" data-act="importApply">Wiederherstellen</button></div>' +
       '<p class="sub">Letzte Sicherung: ' + (state.lastExport ? stamp(state.lastExport) : 'noch keine') + '. Speicher: ' + (storeOk ? 'verfügbar' : '<b>nicht verfügbar</b>') + '.</p></section>' +
       '<section class="card stack"><h2>Werkzeuge</h2><div class="row"><button class="btn" data-act="demoStock">Demo-Bestände einsetzen</button>' + (NEUTRAL ? '' : '<button class="btn danger" data-act="resetPlan">Startplan wiederherstellen</button>') + '</div><p class="sub">Demo-Bestände tragen Packungsgröße 100 ein, wo noch keine steht, und dienen nur zum Ausprobieren. Auf dem iPad: Teilen-Symbol, dann „Zum Home-Bildschirm“.</p></section>';
@@ -1274,6 +1561,33 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     planPrint: function () {
       printSheet(planHtml(planModel()), 'size: A4 landscape; margin: 10mm;');
     },
+    syncConnect: function () {
+      var f = ui.syncForm, repo = (f.repo != null ? f.repo : (syncCfg.repo || '')).trim(), token = (f.token || '').trim() || syncCfg.token || '';
+      var pass = f.pass || '', pass2 = f.pass2 || '';
+      if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) { showToast('Repository im Format besitzer/name eingeben'); return; }
+      if (!token) { showToast('Bitte das Zugriffstoken eintragen'); return; }
+      if (pass || !syncCfg.pass) {
+        if (pass.length < 10) { showToast('Die Passphrase braucht mindestens 10 Zeichen'); return; }
+        if (pass !== pass2) { showToast('Die beiden Passphrasen stimmen nicht überein'); return; }
+      } else { pass = syncCfg.pass; }
+      if (syncCfg.repo !== repo) { syncCfg.lastSynced = 0; syncCfg.shaData = null; syncCfg.shaPhotos = null; syncCfg.photosSig = null; }
+      syncCfg.enabled = true; syncCfg.repo = repo; syncCfg.token = token; syncCfg.pass = pass; saveSyncCfg();
+      ui.syncForm = {}; Sync.forgetKey(); render();
+      Sync.check().then(function () { render(); });
+    },
+    syncNow: function () { if (Sync) Sync.check().then(function () { render(); }); },
+    syncPull: function () {
+      askConfirm('Stand von GitHub laden?', 'Alle Daten auf diesem Gerät werden durch den Stand auf GitHub ersetzt.', 'Laden', true, function () { Sync.pullForce().then(function () { render(); }); });
+    },
+    syncPush: function () {
+      askConfirm('Lokalen Stand hochladen?', 'Der Stand auf GitHub wird durch den Stand dieses Geräts ersetzt. Frühere Stände bleiben in der Versionsgeschichte des Repositorys erhalten.', 'Hochladen', true, function () { Sync.pushForce().then(function () { render(); }); });
+    },
+    syncOff: function () {
+      askConfirm('Verbindung trennen?', 'Token und Passphrase werden von diesem Gerät gelöscht. Die Daten auf GitHub bleiben bestehen.', 'Trennen', true, function () {
+        syncCfg.enabled = false; syncCfg.token = ''; syncCfg.pass = ''; syncCfg.lastSynced = 0; syncCfg.shaData = null; syncCfg.shaPhotos = null; syncCfg.photosSig = null; saveSyncCfg();
+        Sync.reset(); ui.syncForm = {}; render(); showToast('Verbindung getrennt');
+      });
+    },
     exportShare: function () { shareFile('Medikationsplaner_Sicherung_' + isoDay() + '.json', exportJson(), 'application/json'); markExport(); },
     exportCopy: function () { copyText(exportJson(), 'Sicherung kopiert'); markExport(); },
     importApply: function () {
@@ -1297,6 +1611,95 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       });
     }
   };
+
+  /* ---------- Automatische Sicherung (GitHub, verschluesselt) ---------- */
+  var SYNC_KEY = 'mediplaner.sync.v1';
+  var syncCfg = (function () { try { var r = localStorage.getItem(SYNC_KEY); if (r) return Object.assign({ enabled: false }, JSON.parse(r)); } catch (e) { /* leer */ } return { enabled: false }; })();
+  function saveSyncCfg() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); } catch (e) { /* optional */ } }
+  var CAN_SYNC = !!(window.MediSync && window.crypto && window.crypto.subtle && window.fetch);
+  function hhmm(ts) { return new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); }
+  function syncSnapshot() {
+    var copy = JSON.parse(JSON.stringify(state)), photos = {};
+    copy.meds.forEach(function (m) { if (m.photo) { photos[m.id] = m.photo; } m.photo = null; });
+    return { savedAt: state.savedAt || 0, data: JSON.stringify(copy), photos: photos };
+  }
+  function syncAdopt(remote) {
+    var obj = JSON.parse(remote.data), photos = remote.photos || {};
+    obj.meds.forEach(function (m) { m.photo = photos[m.id] || null; });
+    state = normalize(obj); state.savedAt = remote.savedAt;
+    persistRaw(); ui.orderSel = null; ui.orderPacks = {}; render();
+  }
+  var Sync = null;
+  function syncChipHtml() {
+    if (!Sync || !syncCfg.enabled) return '';
+    var st = Sync.status(), cls = 'unknown', txt = '☁ Sicherung';
+    if (st.state === 'ok') { cls = 'ok'; txt = '☁ gesichert' + (syncCfg.lastOk ? ' ' + hhmm(syncCfg.lastOk) : ''); }
+    else if (st.state === 'pending' || st.state === 'busy') { txt = '☁ wird gesichert …'; }
+    else if (st.state === 'error') { cls = 'urgent'; txt = '☁ nicht gesichert'; }
+    else if (st.state === 'conflict') { cls = 'urgent'; txt = '☁ Konflikt'; }
+    return '<span class="chip ' + cls + '" id="syncChip" title="' + esc(st.msg || '') + '">' + txt + '</span>';
+  }
+  var lastSyncState = '';
+  function paintSync(st) {
+    var chip = document.getElementById('syncChip');
+    if (chip) { var tmp = document.createElement('div'); tmp.innerHTML = syncChipHtml(); if (tmp.firstChild) { chip.className = tmp.firstChild.className; chip.textContent = tmp.firstChild.textContent; chip.title = st.msg || ''; } }
+    var box = document.getElementById('syncStatus');
+    var structural = (st.state === 'conflict') !== (lastSyncState === 'conflict') || (st.state === 'error') !== (lastSyncState === 'error');
+    lastSyncState = st.state;
+    var ae = document.activeElement, typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
+    if (!chip && syncCfg.enabled && !typing) { render(); return; }
+    if (box && structural && !typing) { render(); return; }
+    if (box) box.innerHTML = syncStatusInner();
+  }
+  function syncStatusInner() {
+    var st = Sync ? Sync.status() : { state: 'off', msg: '' };
+    if (!syncCfg.enabled) return '<div><strong>Nicht eingerichtet</strong>Trage Repository, Token und Passphrase ein und tippe auf „Speichern und verbinden“.</div>';
+    var title = { ok: 'Verbunden', pending: 'Änderung wird gesichert', busy: 'Arbeite …', error: 'Fehler', conflict: 'Entscheidung nötig', idle: 'Wartet', off: 'Inaktiv' }[st.state] || 'Status';
+    return '<div><strong>' + title + '</strong>' + esc(st.msg || (syncCfg.lastOk ? 'Zuletzt gesichert um ' + hhmm(syncCfg.lastOk) + ' Uhr.' : '')) + '</div>';
+  }
+  function syncBannerClass() {
+    var st = Sync ? Sync.status().state : 'off';
+    return st === 'error' || st === 'conflict' ? 'bad' : st === 'ok' ? 'info' : 'warn';
+  }
+  function viewSync() {
+    if (!CAN_SYNC) return '<section class="card stack"><h2>Automatische Sicherung (GitHub)</h2><div class="banner warn"><div><strong>Hier nicht verfügbar</strong>Die Verschlüsselung braucht eine sichere Verbindung (https). Auf der installierten App von GitHub Pages ist sie verfügbar.</div></div></section>';
+    var f = ui.syncForm, c = syncCfg, st = Sync.status(), conf = Sync.conflict();
+    var conflictBox = '';
+    if (c.enabled && st.state === 'conflict' && conf) {
+      conflictBox = '<div class="banner bad"><div><strong>Zwei verschiedene Stände</strong>Auf diesem Gerät: geändert ' + stamp(conf.localAt) + '. Auf GitHub: geändert ' + stamp(conf.remoteAt) + '.' +
+        (conf.passOk ? '' : '<br><b>Achtung: Die eingetragene Passphrase passt nicht zur Sicherung auf GitHub.</b> Prüfe zuerst die Passphrase, bevor Du den lokalen Stand hochlädst.') + '</div>' +
+        '<div class="row"><button class="btn" data-act="syncPull">GitHub-Stand laden</button><button class="btn" data-act="syncPush">Diesen Stand hochladen</button></div></div>';
+    }
+    return '<section class="card stack"><h2>Automatische Sicherung (GitHub)</h2>' +
+      '<p class="muted">Nach jeder Änderung wird der Stand verschlüsselt in Dein privates GitHub-Repository geschrieben. Beim Start holt die App den neuesten Stand selbst, wenn er neuer ist als der auf diesem Gerät. Bei Unstimmigkeiten wird nichts überschrieben, sondern gefragt.</p>' +
+      '<div id="syncStatus" class="banner ' + (c.enabled ? syncBannerClass() : 'warn') + '">' + syncStatusInner() + '</div>' + conflictBox +
+      '<div class="formgrid">' +
+      '<label class="field">Repository<input type="text" data-sync="repo" value="' + esc(f.repo != null ? f.repo : (c.repo || '')) + '" placeholder="besitzer/mediplan-data" autocomplete="off" autocapitalize="off" spellcheck="false"><span class="hint">Privates Repository nur für die Daten, nicht das App-Repository.</span></label>' +
+      '<label class="field">Zugriffstoken<input type="password" data-sync="token" value="' + esc(f.token || '') + '" placeholder="' + (c.token ? 'gespeichert (leer = behalten)' : 'github_pat_…') + '" autocomplete="off"><span class="hint">Feingranulares Token, nur für dieses eine Repository.</span></label>' +
+      '<label class="field">Passphrase (mind. 10 Zeichen)<input type="password" data-sync="pass" value="' + esc(f.pass || '') + '" placeholder="' + (c.pass ? 'gespeichert (leer = behalten)' : 'frei wählbar') + '" autocomplete="new-password"></label>' +
+      '<label class="field">Passphrase wiederholen<input type="password" data-sync="pass2" value="' + esc(f.pass2 || '') + '" autocomplete="new-password"><span class="hint">Schützt vor Tippfehlern, die die Sicherung unlesbar machen.</span></label></div>' +
+      '<div class="row"><button class="btn primary" data-act="syncConnect">Speichern und verbinden</button>' + (c.enabled ? '<button class="btn" data-act="syncNow">Jetzt abgleichen</button>' : '') + '</div>' +
+      '<p class="sub"><b>Wichtig:</b> Token und Passphrase liegen nur auf diesem Gerät. Notiere beides zusätzlich, z. B. im Passwortmanager. Ohne die Passphrase ist die Sicherung nach einem Geräteverlust nicht lesbar, und ohne Token kann ein neues Gerät sie nicht abrufen.</p>' +
+      '<details><summary>So richtest Du das Token ein</summary><ol class="sub"><li>GitHub: Einstellungen → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.</li><li>Repository access: „Only select repositories“ und nur das Daten-Repository wählen.</li><li>Permissions → Repository permissions → Contents: „Read and write“.</li><li>Ablaufdatum wählen (maximal 1 Jahr). Danach muss ein neues Token eingetragen werden. Token kopieren und hier einfügen.</li></ol><p class="sub">Die Menünamen bei GitHub können abweichen.</p></details>' +
+      (c.enabled ? '<div class="row"><button class="btn" data-act="syncPull">Stand von GitHub laden …</button><button class="btn" data-act="syncPush">Lokalen Stand hochladen …</button><button class="btn danger" data-act="syncOff">Verbindung trennen …</button></div>' : '') +
+      '</section>';
+  }
+  function startSync() {
+    if (!CAN_SYNC) return;
+    Sync = window.MediSync.create({
+      cfg: syncCfg, saveCfg: saveSyncCfg, fetch: function (u, i) { return window.fetch(u, i); }, subtle: window.crypto.subtle,
+      snapshot: syncSnapshot, adopt: syncAdopt, canAdopt: function () { return !(ui.modal && ui.modal.type === 'edit'); },
+      onStatus: paintSync, fmtTime: hhmm
+    });
+    if (syncCfg.enabled) Sync.check();
+    var lastCheck = Date.now();
+    document.addEventListener('visibilitychange', function () {
+      if (!syncCfg.enabled) return;
+      if (document.visibilityState === 'hidden') { Sync.flush(); return; }
+      if (Date.now() - lastCheck > 60000) { lastCheck = Date.now(); Sync.check(); }
+    });
+    window.addEventListener('online', function () { if (syncCfg.enabled) Sync.check(); });
+  }
 
   /* ---------- Export, Import, Teilen ---------- */
   function exportJson() { return JSON.stringify(state, null, 1); }
@@ -1376,6 +1779,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     }
     if (el.hasAttribute('data-draft-check')) { ui.modal.draft[el.getAttribute('data-draft-check')] = el.checked; renderModal(); return; }
     if (el.hasAttribute('data-draft-dose')) { var v = L.parseNum(el.value); ui.modal.draft.doses[el.getAttribute('data-draft-dose')] = isNaN(v) ? 0 : Math.max(0, Math.min(9.5, L.round2(v))); renderModal(); return; }
+    if (el.hasAttribute('data-sync')) { ui.syncForm[el.getAttribute('data-sync')] = el.value; return; }
     if (el.hasAttribute('data-set')) {
       var key = el.getAttribute('data-set'), val = el.value;
       var numeric = ['defaultDays', 'minPieces', 'urgentDays', 'bundleDays', 'bundlePieces', 'bundleMinCount', 'targetDays'];
@@ -1388,6 +1792,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   });
   document.addEventListener('input', function (ev) {
     var el = ev.target;
+    if (el.hasAttribute('data-sync')) { ui.syncForm[el.getAttribute('data-sync')] = el.value; return; }
     if (el.hasAttribute('data-draft')) { ui.modal.draft[el.getAttribute('data-draft')] = el.value; return; }
     if (el.hasAttribute('data-custom')) { ui.customVal = el.value; return; }
     if (el.hasAttribute('data-import')) { ui.importText = el.value; }
@@ -1395,6 +1800,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && ui.modal && ui.modal.type !== 'edit') { ui.modal = null; renderModal(); } });
 
   render();
+  startSync();
   try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () { /* optional */ }); } catch (e) { /* optional */ }
 })();
 
