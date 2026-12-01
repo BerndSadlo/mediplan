@@ -714,7 +714,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       var text = plan.hint === 'urgent'
         ? '<strong>' + plan.urgent.length + ' ' + (plan.urgent.length === 1 ? 'Präparat' : 'Präparate') + ' unter der Bestellschwelle</strong>' + names + (more ? '. ' + more + ' weitere liegen im Bestellfenster und lassen sich mitbestellen.' : '.')
         : '<strong>Sammelbestellung sinnvoll</strong>' + plan.bundle.length + ' Präparate liegen im Bestellfenster.';
-      out.push('<div class="banner ' + (plan.hint === 'urgent' ? 'bad' : 'warn') + '"><div>' + text + '</div><button class="btn" data-act="tab" data-tab="order">Bestellliste öffnen</button></div>');
+      out.push('<div class="banner ' + (plan.hint === 'urgent' ? 'bad' : 'warn') + '"><div>' + text + '</div><button class="btn" data-act="tab" data-tab="order">Zur Bestellung</button></div>');
     }
     var unknown = state.meds.filter(function (m) { return L.status(m, s).level === 'unknown'; }).length;
     if (unknown) out.push('<div class="banner info"><div><strong>Für ' + unknown + ' Präparate fehlt der Bestand</strong>Packungsgröße und Bestand beim jeweiligen Präparat eintragen, dann rechnet die App mit.</div><button class="btn" data-act="tab" data-tab="plan">Bestände erfassen</button></div>');
