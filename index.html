@@ -221,6 +221,20 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
 .due { font-weight: 500; color: var(--muted); font-size: .95em; }
 .due.late { color: var(--bad); font-weight: 700; }
 
+/* Bestandsausblick-Karte: Titel, Aufzaehlung mit farbigen Punkten, Frist-Zeile */
+.banner.outlook { position: relative; background: var(--surface); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 22px; padding: 18px 20px 18px 50px; align-items: flex-start; }
+.banner.outlook::before { content: ''; position: absolute; left: 18px; top: 16px; bottom: 16px; width: 14px; border-radius: 3px; background: var(--bad); }
+.banner.outlook.warn::before { background: #e8b923; }
+.banner.outlook .ol-body { flex: 1 1 420px; min-width: 0; }
+.banner.outlook h3 { margin: 0 0 14px; font-size: 1.1rem; font-weight: 800; color: var(--bad); }
+.banner.outlook.warn h3 { color: var(--warn); }
+.banner.outlook ul { list-style: none; margin: 0 0 6px; padding: 0; }
+.banner.outlook li { margin: 2px 0; line-height: 1.45; padding-left: 1.3em; text-indent: -1.3em; }
+.banner.outlook p { margin: 0; }
+.banner.outlook .dot { font-size: .8em; margin-right: 4px; }
+.banner.outlook .dot.short { color: #e0301e; }
+.banner.outlook .dot.low { color: #e8b923; }
+
 </style>
 </head>
 <body>
@@ -722,13 +736,14 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     if (outlook.length) {
       var short = outlook.filter(function (o) { return o.level === 'short'; }), due0 = L.nextFillDue(state.lastRun);
       var dueNote = due0 ? ' Befüllung spätestens am ' + due0.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + '.' : '';
-      var lines = outlook.map(function (o) {
+      var items = outlook.map(function (o) {
         var nm = '<b>' + esc(o.med.name) + '</b> ' + esc(o.med.strength);
-        return o.level === 'short'
+        return '<li><span class="dot ' + o.level + '" aria-hidden="true">●</span> ' + (o.level === 'short'
           ? nm + ': Bestand ' + fmt(o.total) + ' Stück (Reichweite ' + Math.floor(o.days) + ' Tage), nächste Befüllung braucht ' + fmt(o.need) + ' Stück. Es fehlen ' + fmt(o.missing) + ' Stück.'
-          : nm + ': nach der nächsten Befüllung bleiben ' + fmt(o.rest) + ' Stück (Reichweite ' + Math.floor(o.restDays) + ' Tage).';
-      }).join('<br>');
-      outBanner = '<div class="banner ' + (short.length ? 'bad' : 'warn') + '"><div><strong>' + (short.length ? 'Bestand reicht nicht für die nächste Befüllung (' + s.defaultDays + ' Tage)' : 'Nach der nächsten Befüllung wird der Bestand knapp') + '</strong>' + lines + (dueNote ? '<br>' + dueNote.trim() : '') + '</div><button class="btn" data-act="tab" data-tab="order">Zur Bestellung</button></div>';
+          : nm + ': nach der nächsten Befüllung bleiben ' + fmt(o.rest) + ' Stück (Reichweite ' + Math.floor(o.restDays) + ' Tage).') + '</li>';
+      }).join('');
+      outBanner = '<div class="banner outlook ' + (short.length ? 'bad' : 'warn') + '"><div class="ol-body"><h3>' + (short.length ? 'Bestand reicht nicht für die nächste Befüllung (' + s.defaultDays + ' Tage)' : 'Nach der nächsten Befüllung wird der Bestand knapp') + '</h3>' +
+        '<ul>' + items + '</ul>' + (dueNote ? '<p>' + dueNote.trim() + '</p>' : '') + '</div><button class="btn" data-act="tab" data-tab="order">Zur Bestellung</button></div>';
     }
     var rows = state.meds.map(function (m, i) { return { m: m, i: i, st: L.status(m, s) }; });
     rows.sort(function (a, b) { return (ORDER[a.st.level] - ORDER[b.st.level]) || (a.i - b.i); });
