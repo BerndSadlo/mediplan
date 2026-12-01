@@ -218,6 +218,9 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
 .od-table .c { text-align: center; }
 .od-table tr { break-inside: avoid; }
 
+.due { font-weight: 500; color: var(--muted); font-size: .95em; }
+.due.late { color: var(--bad); font-weight: 700; }
+
 </style>
 </head>
 <body>
@@ -377,6 +380,13 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     return lines.join('\n');
   }
 
+  /* Spaetestes Datum der naechsten Befuellung: Tag der letzten Befuellung + Anzahl befuellter Tage. */
+  function nextFillDue(lastRun) {
+    if (!lastRun || !lastRun.ts || !(lastRun.days > 0)) return null;
+    var d = new Date(lastRun.ts); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + Math.round(lastRun.days));
+    return d;
+  }
+
   function buildSubject(s) {
     var who = (s.patient || '').trim();
     return (s.mailSubject || 'Nachbestellung Medikamente').replace('{patient}', who).replace(/\s+–\s*$/, '').trim();
@@ -386,7 +396,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     round2: round2, dailyDose: dailyDose, isTracked: isTracked, totalStock: totalStock,
     deduct: deduct, restore: restore, addPacks: addPacks, status: status,
     suggestedPacks: suggestedPacks, orderPlan: orderPlan, fmtQty: fmtQty, pieceLabel: pieceLabel,
-    parseNum: parseNum, orderIntro: orderIntro, addressLines: addressLines, buildOrderText: buildOrderText, buildSubject: buildSubject
+    parseNum: parseNum, orderIntro: orderIntro, nextFillDue: nextFillDue, addressLines: addressLines, buildOrderText: buildOrderText, buildSubject: buildSubject
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MediLogic = api;
@@ -681,7 +691,12 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     if (run && !run.finished) {
       runCard = '<div class="card row"><div class="grow"><h2>Durchgang läuft</h2><p class="muted">' + run.days + ' Tage, Präparat ' + Math.min(run.idx + 1, run.queue.length) + ' von ' + run.queue.length + '</p></div><button class="btn primary" data-act="tab" data-tab="fill">Fortsetzen</button></div>';
     } else {
-      runCard = '<div class="card row"><div class="grow"><h2>Nächste Befüllung</h2><p class="muted">' + (state.lastRun ? 'Letzter Durchgang: ' + stamp(state.lastRun.ts) + ' (' + state.lastRun.days + ' Tage)' : 'Noch kein Durchgang protokolliert') + '</p></div><button class="btn primary" data-act="tab" data-tab="fill">Befüllung vorbereiten</button></div>';
+      var due = L.nextFillDue(state.lastRun), dueTxt = '';
+      if (due) {
+        var late = due.getTime() < Date.now() - 12 * 36e5 && due.toDateString() !== new Date().toDateString();
+        dueTxt = ' <span class="due' + (late ? ' late' : '') + '">(spätestens am ' + due.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + (late ? ', überfällig' : '') + ')</span>';
+      }
+      runCard = '<div class="card row"><div class="grow"><h2>Nächste Befüllung' + dueTxt + '</h2><p class="muted">' + (state.lastRun ? 'Letzter Durchgang: ' + stamp(state.lastRun.ts) + ' (' + state.lastRun.days + ' Tage)' : 'Noch kein Durchgang protokolliert') + '</p></div><button class="btn primary" data-act="tab" data-tab="fill">Befüllung vorbereiten</button></div>';
     }
     var rows = state.meds.map(function (m, i) { return { m: m, i: i, st: L.status(m, s) }; });
     rows.sort(function (a, b) { return (ORDER[a.st.level] - ORDER[b.st.level]) || (a.i - b.i); });
