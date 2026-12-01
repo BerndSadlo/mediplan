@@ -380,11 +380,31 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     return lines.join('\n');
   }
 
-  /* Spaetestes Datum der naechsten Befuellung: Tag der letzten Befuellung + Anzahl befuellter Tage. */
+  /* Spaetestes Datum der naechsten Befuellung: Tag der letzten Befuellung + Anzahl befuellter Tage - 1 (letzter Tag, den die Behaelter abdecken). */
   function nextFillDue(lastRun) {
     if (!lastRun || !lastRun.ts || !(lastRun.days > 0)) return null;
-    var d = new Date(lastRun.ts); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + Math.round(lastRun.days));
+    var d = new Date(lastRun.ts); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + Math.round(lastRun.days) - 1);
     return d;
+  }
+
+  /* Ausblick auf die naechste Befuellung (runDays Tage): Praeparate, deren Bestand dafuer nicht reicht ('short')
+     oder nach der Befuellung unter die Schwelle faellt ('low'). Nur erfasste Bestaende. */
+  function fillOutlook(meds, s, runDays) {
+    var out = [];
+    meds.forEach(function (m) {
+      if (!isTracked(m)) return;
+      var t = totalStock(m); if (t === null) return;
+      var daily = dailyDose(m), need = round2(daily * runDays);
+      if (t < need - EPS) {
+        out.push({ med: m, level: 'short', total: t, need: need, missing: round2(need - t), days: t / daily });
+        return;
+      }
+      var rest = round2(t - need), restDays = rest / daily;
+      var low = s.mode === 'days' ? restDays < s.urgentDays - EPS : rest <= s.minPieces + EPS;
+      if (low) out.push({ med: m, level: 'low', total: t, need: need, rest: rest, restDays: restDays, days: t / daily });
+    });
+    out.sort(function (a, b) { return (a.level === b.level ? 0 : a.level === 'short' ? -1 : 1); });
+    return out;
   }
 
   function buildSubject(s) {
@@ -396,7 +416,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     round2: round2, dailyDose: dailyDose, isTracked: isTracked, totalStock: totalStock,
     deduct: deduct, restore: restore, addPacks: addPacks, status: status,
     suggestedPacks: suggestedPacks, orderPlan: orderPlan, fmtQty: fmtQty, pieceLabel: pieceLabel,
-    parseNum: parseNum, orderIntro: orderIntro, nextFillDue: nextFillDue, addressLines: addressLines, buildOrderText: buildOrderText, buildSubject: buildSubject
+    parseNum: parseNum, orderIntro: orderIntro, nextFillDue: nextFillDue, fillOutlook: fillOutlook, addressLines: addressLines, buildOrderText: buildOrderText, buildSubject: buildSubject
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MediLogic = api;
@@ -698,6 +718,18 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       }
       runCard = '<div class="card row"><div class="grow"><h2>Nächste Befüllung' + dueTxt + '</h2><p class="muted">' + (state.lastRun ? 'Letzter Durchgang: ' + stamp(state.lastRun.ts) + ' (' + state.lastRun.days + ' Tage)' : 'Noch kein Durchgang protokolliert') + '</p></div><button class="btn primary" data-act="tab" data-tab="fill">Befüllung vorbereiten</button></div>';
     }
+    var outlook = L.fillOutlook(state.meds, s, s.defaultDays), outBanner = '';
+    if (outlook.length) {
+      var short = outlook.filter(function (o) { return o.level === 'short'; }), due0 = L.nextFillDue(state.lastRun);
+      var dueNote = due0 ? ' Befüllung spätestens am ' + due0.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + '.' : '';
+      var lines = outlook.map(function (o) {
+        var nm = '<b>' + esc(o.med.name) + '</b> ' + esc(o.med.strength);
+        return o.level === 'short'
+          ? nm + ': Bestand ' + fmt(o.total) + ' Stück (Reichweite ' + Math.floor(o.days) + ' Tage), nächste Befüllung braucht ' + fmt(o.need) + ' Stück. Es fehlen ' + fmt(o.missing) + ' Stück.'
+          : nm + ': nach der nächsten Befüllung bleiben ' + fmt(o.rest) + ' Stück (Reichweite ' + Math.floor(o.restDays) + ' Tage).';
+      }).join('<br>');
+      outBanner = '<div class="banner ' + (short.length ? 'bad' : 'warn') + '"><div><strong>' + (short.length ? 'Bestand reicht nicht für die nächste Befüllung (' + s.defaultDays + ' Tage)' : 'Nach der nächsten Befüllung wird der Bestand knapp') + '</strong>' + lines + (dueNote ? '<br>' + dueNote.trim() : '') + '</div><button class="btn" data-act="tab" data-tab="order">Zur Bestellung</button></div>';
+    }
     var rows = state.meds.map(function (m, i) { return { m: m, i: i, st: L.status(m, s) }; });
     rows.sort(function (a, b) { return (ORDER[a.st.level] - ORDER[b.st.level]) || (a.i - b.i); });
     var table = '<div class="table"><div class="tr stock head"><div>Präparat</div><div>Plan</div><div>Bestand</div><div>Reichweite</div><div>Status</div><div></div></div>' +
@@ -708,6 +740,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
           '<div>' + (L.isTracked(m) ? '<button class="btn sm" data-act="receiveOpen" data-id="' + m.id + '">+ Eingang</button>' : '') + '</div></div>';
       }).join('') + '</div>';
     out.push(runCard);
+    if (outBanner) out.push(outBanner);
     out.push('<section class="card"><div class="card-head"><h2>Bestand und Reichweite</h2><span class="sub">Plan = Morgens–Mittags–Abends–Nacht, sortiert nach Dringlichkeit</span></div>' + table + '</section>');
     return out.join('');
   }
@@ -735,7 +768,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       var m = getMed(id), need = reqPieces(m, days), t = L.totalStock(m), warn = '';
       if (m.track !== false) {
         if (t === null) warn = '<span class="chip unknown">○ Bestand nicht erfasst</span>';
-        else if (t < need) warn = '<span class="chip urgent">▲ Bestand reicht nicht (' + fmt(t) + ')</span>';
+        else if (t < need) warn = '<span class="chip urgent">▲ Bestand reicht nicht: ' + fmt(t) + ' da, ' + fmt(L.round2(need - t)) + ' fehlen</span>';
       }
       return '<div class="tr" style="grid-template-columns:minmax(180px,2fr) 1fr 1fr 1.6fr;"><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="num">' + fmt(L.dailyDose(m)) + ' pro Tag</div><div class="num"><b>' + L.pieceLabel(need) + '</b></div><div>' + warn + '</div></div>';
     }).join('');
@@ -786,7 +819,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     var rows = run.queue.map(function (id, i) {
       var m = getMed(id), r = run.results[id];
       if (r && r.status === 'done') { done++; if (r.shortfall > 0) short++; } else skipped++;
-      var chipHtml = r && r.status === 'done' ? '<span class="chip ok">● ' + L.pieceLabel(r.pieces) + '</span>' + (r.shortfall > 0 ? ' <span class="chip urgent">▲ ' + fmt(r.shortfall) + ' fehlten im Bestand</span>' : '') : '<span class="chip bundle">◆ Übersprungen</span>';
+      var chipHtml = r && r.status === 'done' ? '<span class="chip ok">● ' + L.pieceLabel(r.pieces) + (r.deducted != null && Math.abs(r.deducted - r.pieces) > 1e-9 ? ' (' + fmt(r.deducted) + ' abgezogen)' : '') + '</span>' + (r.shortfall > 0 ? ' <span class="chip urgent">▲ ' + fmt(r.shortfall) + ' fehlten im Bestand</span>' : '') : '<span class="chip bundle">◆ Übersprungen</span>';
       return '<div class="tr" style="grid-template-columns:minmax(180px,2fr) 2fr auto;"><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div>' + chipHtml + '</div><div>' + (!r || r.status !== 'done' ? '<button class="btn sm" data-act="runJump" data-i="' + i + '">Nachholen</button>' : '<button class="btn sm quiet" data-act="runJump" data-i="' + i + '">Ändern</button>') + '</div></div>';
     }).join('');
     var plan = L.orderPlan(state.meds, state.settings);
@@ -885,7 +918,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
 
   /* ---------- Reiter: Protokoll ---------- */
   function logText(e) {
-    if (e.type === 'fill') return 'Befüllt: <b>' + esc(e.medName) + '</b> – ' + L.pieceLabel(e.pieces) + (e.days ? ' (' + e.days + ' Tage)' : '') + (e.shortfall > 0 ? ' <span class="chip urgent">▲ ' + fmt(e.shortfall) + ' fehlten im Bestand</span>' : '');
+    if (e.type === 'fill') return 'Befüllt: <b>' + esc(e.medName) + '</b> – ' + L.pieceLabel(e.pieces) + (e.deducted != null && Math.abs(e.deducted - e.pieces) > 1e-9 ? ' (' + fmt(e.deducted) + ' abgezogen)' : '') + (e.days ? ' (' + e.days + ' Tage)' : '') + (e.shortfall > 0 ? ' <span class="chip urgent">▲ ' + fmt(e.shortfall) + ' fehlten im Bestand</span>' : '');
     if (e.type === 'receive') return 'Wareneingang: <b>' + esc(e.medName) + '</b> – ' + e.packs + (e.packs === 1 ? ' Packung' : ' Packungen');
     if (e.type === 'adjust') return 'Bestand geändert: <b>' + esc(e.medName) + '</b> – ' + esc(e.text || '');
     if (e.type === 'skip') return 'Übersprungen: <b>' + esc(e.medName) + '</b>';
@@ -1019,9 +1052,18 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   function modalConfirm(md) {
     return '<div class="scrim"><div class="sheet" role="alertdialog" aria-modal="true" aria-label="' + esc(md.title) + '"><h2>' + esc(md.title) + '</h2><p>' + esc(md.text) + '</p><div class="row"><span class="grow"></span><button class="btn" data-act="modalClose">Abbrechen</button><button class="btn ' + (md.danger ? 'danger' : 'primary') + '" data-act="confirmYes">' + esc(md.yes) + '</button></div></div></div>';
   }
+  function modalHalf(md) {
+    var up = Math.ceil(md.pieces - 1e-9);
+    return '<div class="scrim"><div class="sheet" role="alertdialog" aria-modal="true" aria-label="Halbe Tablette"><h2>Halbe Tablette: wie abziehen?</h2>' +
+      '<p>' + esc(md.medName) + ': ' + L.pieceLabel(md.pieces) + ' werden verarbeitet, eine Tablette wird dabei geteilt. Wie soll der Bestand gebucht werden?</p>' +
+      '<div class="stack">' +
+      '<button class="btn primary big" data-act="halfChoose" data-v="' + md.pieces + '">' + L.pieceLabel(md.pieces) + ' abziehen<br><span class="sub" style="color:inherit;opacity:.85">Die übrige Hälfte bleibt im Bestand und wird weiterverwendet.</span></button>' +
+      '<button class="btn big" data-act="halfChoose" data-v="' + up + '">' + L.pieceLabel(up) + ' abziehen<br><span class="sub">Die übrige Hälfte wird verworfen und gilt als verbraucht.</span></button>' +
+      '<button class="btn" data-act="modalClose">Abbrechen</button></div></div></div>';
+  }
   function renderModal() {
     var el = document.getElementById('modal'), md = ui.modal;
-    el.innerHTML = !md ? '' : (md.type === 'edit' ? modalEdit(md) : md.type === 'receive' ? modalReceive(md) : modalConfirm(md));
+    el.innerHTML = !md ? '' : (md.type === 'edit' ? modalEdit(md) : md.type === 'receive' ? modalReceive(md) : md.type === 'half' ? modalHalf(md) : modalConfirm(md));
   }
   function askConfirm(title, text, yes, danger, fn) { ui.confirmFn = fn; ui.modal = { type: 'confirm', title: title, text: text, yes: yes, danger: danger }; renderModal(); }
 
@@ -1060,12 +1102,18 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   }
   function bookFill(pieces) {
     var run = state.run, med = getMed(run.queue[run.idx]);
+    var half = Math.abs(pieces - Math.round(pieces)) > 1e-9;
+    if (half && med.track !== false && med.stock) { ui.modal = { type: 'half', pieces: pieces, medName: med.name }; renderModal(); return; }
+    bookFillFinal(pieces, pieces);
+  }
+  function bookFillFinal(pieces, deductPieces) {
+    var run = state.run, med = getMed(run.queue[run.idx]);
     var prev = run.results[med.id];
     if (prev && prev.logId) { var pe = state.log.filter(function (x) { return x.id === prev.logId; })[0]; if (pe) revertEntry(pe); }
     var applied = 0, shortfall = 0;
-    if (med.track !== false && med.stock) { var r = L.deduct(med.stock, med.packSize, pieces); med.stock = r.stock; applied = r.applied; shortfall = r.shortfall; }
-    var e = logPush({ type: 'fill', medId: med.id, medName: med.name, pieces: pieces, applied: applied, shortfall: shortfall, days: run.days, runId: run.id });
-    run.results[med.id] = { status: 'done', pieces: pieces, logId: e.id, shortfall: shortfall };
+    if (med.track !== false && med.stock) { var r = L.deduct(med.stock, med.packSize, deductPieces); med.stock = r.stock; applied = r.applied; shortfall = r.shortfall; }
+    var e = logPush({ type: 'fill', medId: med.id, medName: med.name, pieces: pieces, deducted: deductPieces, applied: applied, shortfall: shortfall, days: run.days, runId: run.id });
+    run.results[med.id] = { status: 'done', pieces: pieces, deducted: deductPieces, logId: e.id, shortfall: shortfall };
     ui.orderSel = null; ui.orderPacks = {};
     if (shortfall > 0) showToast('Bestand reichte nicht: ' + fmt(shortfall) + ' Stück fehlten bei ' + med.name);
     advance();
@@ -1093,6 +1141,10 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       render();
     },
     customStep: function (d) { var cur = L.parseNum(document.getElementById('customVal').value); if (isNaN(cur)) cur = 0; ui.customVal = String(Math.max(0, L.round2(cur + 0.5 * parseInt(d.d, 10)))).replace('.', ','); render(); },
+    halfChoose: function (d) {
+      var md = ui.modal; if (!md || md.type !== 'half') return;
+      ui.modal = null; renderModal(); bookFillFinal(md.pieces, Number(d.v));
+    },
     runCustomConfirm: function () {
       var v = L.parseNum(ui.customVal);
       if (isNaN(v) || v <= 0) { showToast('Bitte eine Stückzahl größer als 0 eingeben'); return; }
