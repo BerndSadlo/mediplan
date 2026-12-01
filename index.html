@@ -1250,6 +1250,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
+  var APP_VERSION = '2026-12-02 00:29';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1350,7 +1351,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       return '<button class="subtab" data-act="sub" data-sub="' + t[0] + '"' + (ui.sub === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>';
     }).join('') + '</nav>';
     var body = ui.sub === 'plan' ? viewPlan() : ui.sub === 'log' ? viewLog() : ui.sub === 'print' ? viewPrint() : ui.sub === 'backup' ? viewBackup() : viewGeneral();
-    return nav + body;
+    return nav + body + '<p class="sub" style="text-align:center;margin:18px 0 6px">Version ' + APP_VERSION + ' \u00b7 ' + (STANDALONE ? 'Home-Bildschirm-App' : 'Browser') + '</p>';
   }
 
   /* ---------- Medikationsplan (Vorschau, Druck, PDF) ---------- */
