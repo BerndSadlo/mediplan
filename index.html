@@ -222,9 +222,9 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
 .due.late { color: var(--bad); font-weight: 700; }
 
 /* Bestandsausblick-Karte: Titel, Aufzaehlung mit farbigen Punkten, Frist-Zeile */
-.banner.outlook { position: relative; background: var(--surface); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 22px; padding: 18px 20px 18px 50px; align-items: flex-start; }
-.banner.outlook::before { content: ''; position: absolute; left: 18px; top: 16px; bottom: 16px; width: 14px; border-radius: 3px; background: var(--bad); }
-.banner.outlook.warn::before { background: #e8b923; }
+.banner.outlook { position: relative; background: var(--surface); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 22px; padding: 18px 20px 18px 34px; align-items: flex-start; }
+.banner.outlook::before { content: ''; position: absolute; left: 16px; top: 16px; bottom: 16px; width: 5px; background: var(--bad); }
+.banner.outlook.warn::before { background: var(--warn); }
 .banner.outlook .ol-body { flex: 1 1 420px; min-width: 0; }
 .banner.outlook h3 { margin: 0 0 14px; font-size: 1.1rem; font-weight: 800; color: var(--bad); }
 .banner.outlook.warn h3 { color: var(--warn); }
