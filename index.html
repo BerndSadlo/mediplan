@@ -1,0 +1,1252 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Medikationsplaner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MediPlan">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#0b6b63">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+/* Richtung: ruhiges Apotheken-Werkzeug fuer das iPad. Kuehle Neutrale, ein gruenblauer Akzent,
+   Statusfarben getrennt vom Akzent. Layout: Kopfzeile + Reiter, darunter eine Spalte bis 1100px. */
+:root {
+  --bg: #edf2f2;
+  --surface: #ffffff;
+  --surface-2: #f6f9f9;
+  --ink: #14262b;
+  --muted: #566a6f;
+  --line: #d2dcdd;
+  --accent: #0b6b63;
+  --accent-ink: #ffffff;
+  --accent-soft: #d8eeeb;
+  --bad: #a5281c;
+  --bad-soft: #fbe4e1;
+  --warn: #8a5300;
+  --warn-soft: #fff0cf;
+  --good: #1f6b3a;
+  --good-soft: #dff2e4;
+  --shadow: 0 1px 2px rgba(20, 38, 43, .08), 0 4px 14px rgba(20, 38, 43, .06);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1b1e; --surface: #172529; --surface-2: #1d2d32; --ink: #e6eeef; --muted: #9bb0b4; --line: #2a3e43;
+    --accent: #4fc3b4; --accent-ink: #06211e; --accent-soft: #1c3b38;
+    --bad: #ff9a8f; --bad-soft: #3b1a17; --warn: #f0b75a; --warn-soft: #3a2b0e; --good: #7fd49a; --good-soft: #173324;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1b1e; --surface: #172529; --surface-2: #1d2d32; --ink: #e6eeef; --muted: #9bb0b4; --line: #2a3e43;
+  --accent: #4fc3b4; --accent-ink: #06211e; --accent-soft: #1c3b38;
+  --bad: #ff9a8f; --bad-soft: #3b1a17; --warn: #f0b75a; --warn-soft: #3a2b0e; --good: #7fd49a; --good-soft: #173324;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4); color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 var(--font);
+  -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+h1, h2, h3 { margin: 0; line-height: 1.2; text-wrap: balance; }
+h1 { font-size: 1.35rem; letter-spacing: -.01em; }
+h2 { font-size: 1.25rem; letter-spacing: -.005em; }
+h3 { font-size: 1.05rem; }
+p { margin: 0; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.small { font-size: .875rem; }
+.hidden { display: none !important; }
+
+/* Kopf und Reiter */
+.top { max-width: 1100px; margin: 0 auto; padding: 14px 16px 0; }
+.brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+.brand-name { display: flex; align-items: center; gap: 10px; }
+.logo { width: 34px; height: 34px; border-radius: 9px; background: var(--accent); display: grid; place-items: center; }
+.logo i { display: block; width: 20px; height: 9px; border-radius: 5px; background: linear-gradient(90deg, var(--accent-ink) 50%, transparent 50%); border: 2px solid var(--accent-ink); }
+.tabs { display: flex; gap: 8px; margin-top: 12px; overflow-x: auto; padding-bottom: 2px; align-items: center; }
+.tab {
+  flex: 1 1 0; min-height: 48px; padding: 0 16px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--ink); border-radius: 12px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+}
+.tab[aria-current="page"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.badge { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--bad); color: #fff; font-size: .8rem; display: inline-grid; place-items: center; font-weight: 700; }
+.tab[aria-current="page"] .badge { background: #fff; color: var(--bad); }
+main { max-width: 1100px; margin: 0 auto; padding: 16px 16px 48px; display: flex; flex-direction: column; gap: 16px; }
+
+/* Karten, Knoepfe */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; box-shadow: var(--shadow); }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.grow { flex: 1 1 auto; }
+.btn {
+  min-height: 52px; padding: 0 20px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none;
+}
+.btn:active { transform: translateY(1px); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.big { min-height: 72px; font-size: 1.25rem; border-radius: 16px; width: 100%; }
+.btn.danger { color: var(--bad); border-color: var(--bad); }
+.btn.quiet { background: transparent; }
+.btn.sm { min-height: 40px; padding: 0 12px; font-size: .9rem; border-radius: 10px; }
+.btn[disabled] { opacity: .45; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Hinweisbaender und Status */
+.banner { border-radius: 14px; padding: 14px 16px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid; }
+.banner.bad { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); }
+.banner.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
+.banner.info { background: var(--accent-soft); color: var(--ink); border-color: var(--accent); }
+.banner strong { display: block; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: .85rem; font-weight: 700; white-space: nowrap; }
+.chip.urgent { background: var(--bad-soft); color: var(--bad); }
+.chip.bundle { background: var(--warn-soft); color: var(--warn); }
+.chip.ok { background: var(--good-soft); color: var(--good); }
+.chip.unknown, .chip.none { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+
+/* Tabellen als Raster */
+.table { display: flex; flex-direction: column; }
+.tr { display: grid; gap: 10px 14px; align-items: center; padding: 12px 4px; border-top: 1px solid var(--line); border-left: 5px solid transparent; padding-left: 10px; }
+.tr.head { border-top: 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; padding-top: 0; }
+.tr.urgent { border-left-color: var(--bad); }
+.tr.bundle { border-left-color: var(--warn); }
+.tr.stock { grid-template-columns: minmax(180px, 2.2fr) 88px 1.3fr 1fr 130px auto; }
+.tr.plan { grid-template-columns: minmax(180px, 2.4fr) repeat(4, 56px) 1.3fr auto; }
+.name { font-weight: 700; }
+.sub { color: var(--muted); font-size: .875rem; }
+.slotcell { text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.slotcell.zero { color: var(--line); font-weight: 400; }
+@media (max-width: 860px) {
+  .tr.stock { grid-template-columns: 1fr 1fr; }
+  .tr.stock.head, .tr.plan.head { display: none; }
+  .tr.plan { grid-template-columns: 1fr repeat(4, 46px); }
+  .tr.plan > :nth-child(n+6) { grid-column: 1 / -1; }
+}
+
+/* Befuellung */
+.progress { display: flex; gap: 4px; }
+.progress button { flex: 1; height: 14px; border: 0; border-radius: 7px; background: var(--line); cursor: pointer; padding: 0; }
+.progress button.done { background: var(--accent); }
+.progress button.skipped { background: var(--warn); }
+.progress button.current { background: var(--ink); }
+.fillgrid { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.2fr); gap: 20px; align-items: start; }
+@media (max-width: 760px) { .fillgrid { grid-template-columns: 1fr; } }
+.photo { aspect-ratio: 4 / 3; width: 100%; border-radius: 14px; background: var(--surface-2); border: 1px dashed var(--line); display: grid; place-items: center; overflow: hidden; text-align: center; color: var(--muted); padding: 12px; }
+.photo img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.pillname { font-size: 1.9rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+.slots { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.slot { border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; background: var(--surface-2); }
+.slot b { font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.need { font-size: 2.6rem; font-weight: 800; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.stepper button { width: 52px; min-height: 52px; border: 0; background: var(--surface-2); font: inherit; font-size: 1.4rem; font-weight: 700; color: var(--ink); cursor: pointer; }
+.stepper input { width: 84px; min-height: 52px; border: 0; text-align: center; font: inherit; font-size: 1.2rem; font-weight: 700; background: transparent; color: var(--ink); font-variant-numeric: tabular-nums; }
+.stepper.sm button { width: 40px; min-height: 40px; }
+.stepper.sm input { width: 56px; min-height: 40px; font-size: 1rem; }
+
+/* Formulare */
+label.field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: .95rem; }
+label.field > span.hint { font-weight: 400; color: var(--muted); font-size: .85rem; }
+input[type=text], input[type=email], input[type=number], textarea, select {
+  min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: var(--surface); color: var(--ink); width: 100%;
+}
+textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9rem; }
+.formgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.check { display: flex; align-items: center; gap: 12px; min-height: 48px; font-weight: 600; }
+.check input { width: 24px; height: 24px; accent-color: var(--accent); }
+
+/* Modal und Toast */
+.scrim { position: fixed; inset: 0; background: rgba(8, 20, 23, .55); display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px; overflow-y: auto; z-index: 20; }
+.sheet { background: var(--surface); border-radius: 18px; width: min(720px, 100%); padding: 20px; box-shadow: 0 20px 60px rgba(0, 0, 0, .35); display: flex; flex-direction: column; gap: 16px; }
+.toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 14px 20px; border-radius: 14px; z-index: 30; max-width: 92vw; font-weight: 600; box-shadow: var(--shadow); }
+.log { display: grid; grid-template-columns: 150px 1fr auto; gap: 8px 14px; padding: 10px 0; border-top: 1px solid var(--line); align-items: center; }
+.log:first-child { border-top: 0; }
+.log.reverted { opacity: .55; text-decoration: line-through; }
+@media (max-width: 640px) { .log { grid-template-columns: 1fr auto; } }
+@media (prefers-reduced-motion: no-preference) { .btn, .tab { transition: background .12s, transform .08s; } }
+
+/* Haupt-Reiter: Befuellen ist der Hauptweg und deutlich groesser */
+.tab-fill { flex: 2.6 1 0; min-height: 84px; font-size: 1.55rem; font-weight: 800; letter-spacing: -.01em; border: 3px solid var(--accent); background: var(--accent-soft); color: var(--accent); border-radius: 18px; }
+.tab-fill[aria-current="page"] { background: var(--accent); color: var(--accent-ink); }
+@media (max-width: 640px) { .tab-fill { font-size: 1.25rem; min-height: 68px; } }
+.subtabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.subtab { min-height: 46px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.subtab[aria-current="page"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+/* Medikationsplan: Papieransicht und Druck */
+.paper-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: #e9eeee; padding: 12px; }
+.plan-doc { background: #fff; color: #000; min-width: 860px; padding: 14px; font: 12px/1.35 Helvetica, Arial, sans-serif; }
+.pd-head { display: grid; grid-template-columns: 250px 1fr auto; border: 1px solid #000; margin-bottom: 14px; min-height: 76px; }
+.pd-title { font-size: 22px; font-weight: 700; padding: 22px 12px 0; border-right: 1px solid #000; }
+.pd-mid { padding: 10px 12px; font-size: 12px; } .pd-mid div { margin-top: 6px; font-size: 11px; }
+.pd-right { padding: 10px 10px; text-align: right; display: flex; flex-direction: column; justify-content: space-between; } .pd-right div { font-size: 11px; }
+.pd-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.pd-table th, .pd-table td { border: 1px solid #000; padding: 3px 4px; text-align: left; vertical-align: top; word-wrap: break-word; }
+.pd-table th { background: #d9d9d9; font-size: 11px; vertical-align: middle; height: 28px; }
+.pd-table .c { text-align: center; }
+.pd-table .sec td { font-weight: 700; font-size: 13px; padding: 4px; }
+.pd-foot { margin: 10px 0 0; font-size: 9px; color: #555; }
+#printSheet { display: none; }
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  html, body { background: #fff !important; height: auto; }
+  body > *:not(#printSheet) { display: none !important; }
+  #printSheet { display: block; }
+  #printSheet .plan-doc { min-width: 0; padding: 0; }
+}
+
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="modal"></div>
+<div id="printSheet"></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<input type="file" id="photoInput" accept="image/*" hidden>
+<script>
+/* MediLogic: reine Funktionen ohne DOM. Wird im Browser als window.MediLogic und in Node per require genutzt. */
+(function (root) {
+  'use strict';
+  var EPS = 1e-9;
+
+  function round2(n) { return Math.round(n * 100) / 100; }
+
+  function dailyDose(med) {
+    var d = med.doses || {};
+    var sum = 0;
+    for (var k in d) { sum += Number(d[k]) || 0; }
+    return round2(sum);
+  }
+
+  function isTracked(med) { return med.track !== false && dailyDose(med) > 0; }
+
+  function totalStock(med) {
+    if (!med.stock) return null;
+    var pack = Number(med.packSize) || 0;
+    return round2((Number(med.stock.sealed) || 0) * pack + (Number(med.stock.open) || 0));
+  }
+
+  /* Bucht pieces ab: erst aus der angebrochenen Packung, dann werden ungeoeffnete Packungen angebrochen. */
+  function deduct(stock, packSize, pieces) {
+    var sealed = Number(stock.sealed) || 0;
+    var open = Number(stock.open) || 0;
+    var need = pieces;
+    var pack = Number(packSize) || 0;
+    while (need > EPS) {
+      if (open > EPS) {
+        var t = Math.min(open, need);
+        open = round2(open - t);
+        need = round2(need - t);
+      } else if (sealed > 0 && pack > 0) {
+        sealed -= 1;
+        open = pack;
+      } else {
+        break;
+      }
+    }
+    return { stock: { sealed: sealed, open: open }, applied: round2(pieces - need), shortfall: round2(need) };
+  }
+
+  /* Gegenstueck zu deduct: legt pieces zurueck, rechnet volle Packungen wieder in ungeoeffnete um. */
+  function restore(stock, packSize, pieces) {
+    var sealed = Number(stock.sealed) || 0;
+    var open = round2((Number(stock.open) || 0) + pieces);
+    var pack = Number(packSize) || 0;
+    if (pack > 0 && open >= pack - EPS) {
+      var extra = Math.floor((open + EPS) / pack);
+      sealed += extra;
+      open = round2(open - extra * pack);
+    }
+    return { sealed: sealed, open: open };
+  }
+
+  function addPacks(stock, n) {
+    return { sealed: Math.max(0, (Number(stock.sealed) || 0) + n), open: Number(stock.open) || 0 };
+  }
+
+  /* Status eines Praeparats. level: none | unknown | urgent | bundle | ok */
+  function status(med, s) {
+    if (!isTracked(med)) return { level: 'none' };
+    var t = totalStock(med);
+    if (t === null) return { level: 'unknown' };
+    var daily = dailyDose(med);
+    var days = t / daily;
+    var urgent = t <= s.minPieces + EPS;
+    if (!urgent && s.mode === 'days' && days < s.urgentDays - EPS) urgent = true;
+    var bundle = false;
+    if (!urgent) {
+      if (s.mode === 'days') bundle = days < s.bundleDays - EPS;
+      else bundle = t <= s.bundlePieces + EPS;
+    }
+    return { level: urgent ? 'urgent' : (bundle ? 'bundle' : 'ok'), pieces: t, days: days };
+  }
+
+  /* Vorschlag fuer Packungszahl: Zielreichweite in Tagen abdecken, mindestens 1 Packung. */
+  function suggestedPacks(med, s) {
+    var pack = Number(med.packSize) || 0;
+    if (pack <= 0) return 1;
+    var t = totalStock(med) || 0;
+    var need = s.targetDays * dailyDose(med) - t;
+    return Math.max(1, Math.ceil(need / pack - EPS));
+  }
+
+  /* Sammelbestellung: dringende Praeparate loesen aus, Praeparate im Bestellfenster werden mitgenommen.
+     Ohne dringendes Praeparat wird ab bundleMinCount Praeparaten im Fenster eine Sammelbestellung vorgeschlagen. */
+  function orderPlan(meds, s) {
+    var urgent = [], bundle = [], rest = [];
+    meds.forEach(function (m) {
+      var st = status(m, s);
+      if (st.level === 'urgent') urgent.push(m);
+      else if (st.level === 'bundle') bundle.push(m);
+      else if (st.level !== 'none') rest.push(m);
+    });
+    var proactive = urgent.length > 0 || (urgent.length + bundle.length) >= s.bundleMinCount;
+    var hint = urgent.length > 0 ? 'urgent' : (proactive ? 'bundle' : 'none');
+    var preselect = proactive ? urgent.concat(bundle) : [];
+    return { urgent: urgent, bundle: bundle, rest: rest, hint: hint, preselect: preselect };
+  }
+
+  function fmtQty(n) {
+    n = round2(n);
+    var whole = Math.floor(n + EPS);
+    var frac = round2(n - whole);
+    if (Math.abs(frac - 0.5) < EPS) return (whole ? String(whole) : '') + '½';
+    return String(n).replace('.', ',');
+  }
+
+  function pieceLabel(n) { return fmtQty(n) + ' Stück'; }
+
+  function parseNum(v) {
+    if (typeof v === 'number') return v;
+    var n = parseFloat(String(v).replace(',', '.').replace(/[^\d.\-]/g, ''));
+    return isNaN(n) ? NaN : n;
+  }
+
+  /* Text der Bestellliste. items: [{name, strength, packs, packSize}] */
+  function buildOrderText(items, s, dateStr) {
+    var lines = [];
+    var who = (s.patient || '').trim();
+    var intro = (s.mailIntro || '');
+    intro = who ? intro.replace('{patient}', who) : intro.replace(/\s+f\u00fcr \{patient\}/g, '').replace(/\{patient\}/g, '');
+    lines.push(intro.trim());
+    lines.push('');
+    items.forEach(function (it, i) {
+      var pack = Number(it.packSize) > 0 ? ' à ' + fmtQty(it.packSize) + ' Stück' : '';
+      var strength = it.strength ? ' ' + it.strength : '';
+      lines.push((i + 1) + '. ' + it.name + strength + ' – ' + it.packs + (it.packs === 1 ? ' Packung' : ' Packungen') + pack);
+    });
+    lines.push('');
+    lines.push('Stand: ' + dateStr);
+    var outro = (s.mailOutro || '').trim();
+    if (outro) { lines.push(''); lines.push(outro); }
+    return lines.join('\n');
+  }
+
+  function buildSubject(s) {
+    var who = (s.patient || '').trim();
+    return (s.mailSubject || 'Nachbestellung Medikamente').replace('{patient}', who).replace(/\s+–\s*$/, '').trim();
+  }
+
+  var api = {
+    round2: round2, dailyDose: dailyDose, isTracked: isTracked, totalStock: totalStock,
+    deduct: deduct, restore: restore, addPacks: addPacks, status: status,
+    suggestedPacks: suggestedPacks, orderPlan: orderPlan, fmtQty: fmtQty, pieceLabel: pieceLabel,
+    parseNum: parseNum, buildOrderText: buildOrderText, buildSubject: buildSubject
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.MediLogic = api;
+})(typeof window !== 'undefined' ? window : this);
+
+</script>
+<script>
+/* MediPdf: erzeugt den Medikationsplan als PDF (A4 quer) ohne Fremdbibliothek.
+   Standardschriften Helvetica / Helvetica-Bold (in jedem PDF-Betrachter vorhanden), Text in WinAnsi kodiert. */
+(function (root) {
+  'use strict';
+  var PW = 842, PH = 595, M = 28, PAD = 3, LH = 11, FS = 9;
+  var COLS = [['Wirkstoff', 118], ['Handelsname', 118], ['Stärke', 62], ['Form', 44], ['mor-\ngens', 32], ['mit-\ntags', 32], ['ab-\nends', 32], ['zur\nNacht', 32], ['Einheit', 52], ['Hinweise', 130], ['Grund', 134]];
+  var KEYS = ['substance', 'brand', 'strength', 'form', 'd0', 'd1', 'd2', 'd3', 'unit', 'hint', 'reason'];
+  var TW = 0; COLS.forEach(function (c) { TW += c[1]; });
+  var WIN = { 0x2013: 0x96, 0x2014: 0x97, 0x2018: 0x91, 0x2019: 0x92, 0x201C: 0x93, 0x201D: 0x94, 0x201E: 0x84, 0x20AC: 0x80, 0x2022: 0x95, 0x2026: 0x85, 0x2212: 0x2D };
+
+  function enc(str) {
+    var o = '';
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (WIN[c]) c = WIN[c]; else if (c > 255) c = 63;
+      if (c === 0x28 || c === 0x29 || c === 0x5c) o += '\\' + String.fromCharCode(c);
+      else if (c < 32 || c > 126) o += '\\' + ('00' + c.toString(8)).slice(-3);
+      else o += String.fromCharCode(c);
+    }
+    return o;
+  }
+  function defaultMeasure() {
+    var ctx = document.createElement('canvas').getContext('2d');
+    return function (t, size, bold) {
+      ctx.font = (bold ? 'bold ' : '') + size + 'px Helvetica, Arial, "Liberation Sans", sans-serif';
+      return ctx.measureText(t).width * 1.03;
+    };
+  }
+  function f2(n) { return (Math.round(n * 100) / 100).toString(); }
+
+  function build(model, measure) {
+    measure = measure || defaultMeasure();
+    var pages = [], page, y;
+    function text(x, base, str, size, bold, gray) {
+      if (!str) return;
+      page.ops.push((gray ? gray + ' g ' : '') + 'BT /' + (bold ? 'F2' : 'F1') + ' ' + size + ' Tf ' + f2(x) + ' ' + f2(PH - base) + ' Td (' + enc(str) + ') Tj ET' + (gray ? ' 0 g' : ''));
+    }
+    function box(x, top, w, h, fill) {
+      if (fill) page.ops.push(fill + ' g ' + f2(x) + ' ' + f2(PH - top - h) + ' ' + f2(w) + ' ' + f2(h) + ' re f 0 g');
+      page.ops.push('0.6 w ' + f2(x) + ' ' + f2(PH - top - h) + ' ' + f2(w) + ' ' + f2(h) + ' re S');
+    }
+    function wrap(t, w, size, bold) {
+      var words = String(t || '').split(/\s+/).filter(Boolean), lines = [], line = '';
+      words.forEach(function (wd) {
+        var cand = line ? line + ' ' + wd : wd;
+        if (measure(cand, size, bold) <= w) { line = cand; return; }
+        if (line) lines.push(line);
+        while (measure(wd, size, bold) > w && wd.length > 1) {
+          var k = wd.length - 1;
+          while (k > 1 && measure(wd.slice(0, k), size, bold) > w) k--;
+          lines.push(wd.slice(0, k)); wd = wd.slice(k);
+        }
+        line = wd;
+      });
+      if (line) lines.push(line);
+      return lines.length ? lines : [''];
+    }
+    function title() {
+      var h = 76;
+      box(M, y, TW, h);
+      page.ops.push('0.6 w ' + f2(M + 250) + ' ' + f2(PH - y) + ' m ' + f2(M + 250) + ' ' + f2(PH - y - h) + ' l S');
+      text(M + 12, y + 44, 'Medikationsplan', 22, true);
+      text(M + 262, y + 22, 'für:', 10, false);
+      text(M + 262 + measure('für: ', 10, false), y + 22, model.name || '–', 11, true);
+      text(M + 262, y + 40, model.issuer ? 'erstellt von: ' + model.issuer : 'erstellt mit: Medikationsplaner', 9, false);
+      var right = M + TW - 10, lab = 'geb. am: ', dob = model.dob || '–';
+      var w1 = measure(lab, 10, false), w2 = measure(dob, 11, true);
+      text(right - w1 - w2, y + 22, lab, 10, false);
+      text(right - w2, y + 22, dob, 11, true);
+      var pr = 'ausgedruckt: ' + model.printed;
+      text(right - measure(pr, 9, false), y + h - 10, pr, 9, false);
+      y += h + 14;
+    }
+    function header() {
+      var h = 28, x = M;
+      COLS.forEach(function (c) {
+        box(x, y, c[1], h, '0.85');
+        var isDose = c[0].indexOf('\n') >= 0;
+        var lines = c[0].split('\n'), size = isDose ? 6.5 : FS;
+        lines.forEach(function (ln, i) {
+          var tw = measure(ln, size, true);
+          var bx = isDose ? x + (c[1] - tw) / 2 : x + PAD + 1;
+          var by = isDose ? y + 11 + i * 8 : y + 18;
+          text(bx, by, ln, size, true);
+        });
+        x += c[1];
+      });
+      y += h;
+    }
+    function section(label) {
+      box(M, y, TW, 20); text(M + PAD + 1, y + 14, label, 11, true); y += 20;
+    }
+    function newPage(withTitle) {
+      page = { ops: [] }; pages.push(page); y = M;
+      if (withTitle) title();
+      header();
+      if (withTitle) section('Dauermedikation');
+    }
+    newPage(true);
+    var BOTTOM = PH - 40;
+    (model.rows || []).forEach(function (r) {
+      var cells = KEYS.map(function (k, i) {
+        var v = k.charAt(0) === 'd' && k.length === 2 ? r.doses[+k.charAt(1)] : r[k];
+        return k.charAt(0) === 'd' && k.length === 2 ? [String(v == null ? '' : v)] : wrap(v, COLS[i][1] - 2 * PAD, FS, false);
+      });
+      var maxLines = 1; cells.forEach(function (c) { if (c.length > maxLines) maxLines = c.length; });
+      var rh = Math.max(20, maxLines * LH + 2 * PAD + 1);
+      if (y + rh > BOTTOM) newPage(false);
+      var x = M;
+      COLS.forEach(function (c, i) {
+        box(x, y, c[1], rh);
+        var isDose = KEYS[i].length === 2 && KEYS[i].charAt(0) === 'd';
+        cells[i].forEach(function (ln, j) {
+          var tw = measure(ln, FS, false), bx = isDose ? x + (c[1] - tw) / 2 : x + PAD;
+          text(bx, y + PAD + 8 + j * LH, ln, FS, false);
+        });
+        x += c[1];
+      });
+      y += rh;
+    });
+    var note = 'Erstellt mit dem Medikationsplaner. Kein amtlicher bundeseinheitlicher Medikationsplan (kein Barcode). Die Medikation darf nur nach ärztlicher Anweisung geändert werden.';
+    pages.forEach(function (pg, i) {
+      page = pg;
+      text(M, PH - 22, note, 7, false, '0.4');
+      var pn = 'Seite ' + (i + 1) + ' von ' + pages.length;
+      text(M + TW - measure(pn, 7, false), PH - 22, pn, 7, false, '0.4');
+    });
+    return assemble(pages);
+  }
+
+  function assemble(pages) {
+    var objs = [], n = pages.length, kids = [];
+    objs[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+    objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+    objs[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+    for (var i = 0; i < n; i++) {
+      var po = 5 + 2 * i, co = 6 + 2 * i, stream = pages[i].ops.join('\n');
+      kids.push(po + ' 0 R');
+      objs[po] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' + co + ' 0 R >>';
+      objs[co] = '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream';
+    }
+    objs[2] = '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>';
+    var info = 5 + 2 * n;
+    objs[info] = '<< /Title (Medikationsplan) /Producer (Medikationsplaner) >>';
+    var out = '%PDF-1.4\n', offs = [];
+    for (var k = 1; k <= info; k++) { offs[k] = out.length; out += k + ' 0 obj\n' + objs[k] + '\nendobj\n'; }
+    var xref = out.length;
+    out += 'xref\n0 ' + (info + 1) + '\n0000000000 65535 f \n';
+    for (var j = 1; j <= info; j++) out += ('0000000000' + offs[j]).slice(-10) + ' 00000 n \n';
+    out += 'trailer\n<< /Size ' + (info + 1) + ' /Root 1 0 R /Info ' + info + ' 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+    var bytes = new Uint8Array(out.length);
+    for (var b = 0; b < out.length; b++) bytes[b] = out.charCodeAt(b) & 255;
+    return bytes;
+  }
+
+  var api = { build: build };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MediPdf = api;
+})(typeof window !== 'undefined' ? window : this);
+
+</script>
+<script>
+/* Medikationsplaner: Oberflaeche. Zustand liegt lokal im Browser (localStorage), keine Server, keine Cloud. */
+(function () {
+  'use strict';
+  var L = window.MediLogic;
+  var KEY = 'mediplaner.v1';
+  var NEUTRAL = true; /* true im oeffentlichen Build: kein vorbelegter Plan */
+  var SLOTS = [['morgens', 'Morgens'], ['mittags', 'Mittags'], ['abends', 'Abends'], ['nacht', 'Zur Nacht']];
+
+  var DEFAULT_SETTINGS = {
+    patient: '', patientDob: '', planIssuer: '', mailTo: '', mailSubject: 'Nachbestellung Medikamente',
+    mailIntro: 'Guten Tag,\n\nbitte stellen Sie für {patient} Rezepte bzw. Medikamente für folgende Präparate bereit:',
+    mailOutro: 'Vielen Dank und freundliche Grüße',
+    defaultDays: 11, mode: 'days', minPieces: 7, urgentDays: 14, bundleDays: 30, bundlePieces: 30, bundleMinCount: 3, targetDays: 90
+  };
+
+  var SEED = [];
+  var DEMO_STOCK = [[0, 9], [1, 20], [2, 40], [0, 15], [3, 0], [1, 35], [0, 28], [2, 10], [1, 0], [0, 30], [2, 50], [1, 60], [0, 45], [3, 20]];
+
+  /* ---------- Helfer ---------- */
+  function uid() { return Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  var fmt = L.fmtQty;
+  function today() { return new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }); }
+  function stamp(ts) { return new Date(ts).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+  function isoDay() { return new Date().toISOString().slice(0, 10); }
+  function getMed(id) { for (var i = 0; i < state.meds.length; i++) if (state.meds[i].id === id) return state.meds[i]; return null; }
+  function reqPieces(med, days) { return L.round2(L.dailyDose(med) * days); }
+  function unitOf(med) { return med.unit || 'Stück'; }
+
+  /* ---------- Speicher ---------- */
+  var storeOk = true;
+  function freshState() {
+    return { v: 1, meds: clone(SEED).map(function (m) { m.packSize = null; m.stock = null; m.photo = null; return m; }), settings: clone(DEFAULT_SETTINGS), log: [], run: null, lastRun: null, lastExport: null };
+  }
+  function normalize(s) {
+    var f = freshState();
+    s.settings = Object.assign({}, DEFAULT_SETTINGS, s.settings || {});
+    s.meds = Array.isArray(s.meds) ? s.meds : f.meds;
+    s.log = Array.isArray(s.log) ? s.log : [];
+    s.meds.forEach(function (m) {
+      if (m.substance === undefined && m.brand === undefined) {
+        for (var i = 0; i < SEED.length; i++) if (SEED[i].id === m.id) { if (SEED[i].substance) m.substance = SEED[i].substance; if (SEED[i].brand) m.brand = SEED[i].brand; }
+      }
+    });
+    s.run = s.run || null; s.lastRun = s.lastRun || null; s.lastExport = s.lastExport || null; s.v = 1;
+    return s;
+  }
+  function loadState() {
+    try { var r = localStorage.getItem(KEY); if (r) return normalize(JSON.parse(r)); } catch (e) { storeOk = false; }
+    return null;
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); storeOk = true; } catch (e) { storeOk = false; }
+  }
+  var state = loadState() || freshState();
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* optional */ }
+
+  var ui = { tab: 'overview', sub: 'general', modal: null, confirmFn: null, orderSel: null, orderPacks: {}, runDays: null, custom: false, customVal: '', photoTarget: null, importText: '' };
+
+  /* ---------- Kleine UI-Bausteine ---------- */
+  var CHIP = { urgent: ['▲', 'Jetzt bestellen'], bundle: ['◆', 'Mitbestellen'], ok: ['●', 'Ausreichend'], unknown: ['○', 'Bestand fehlt'], none: ['–', 'Nicht geführt'] };
+  function chip(level) { return '<span class="chip ' + level + '">' + CHIP[level][0] + ' ' + CHIP[level][1] + '</span>'; }
+  function notation(med) { return SLOTS.map(function (s) { var d = med.doses[s[0]]; return d ? fmt(d) : '0'; }).join('–'); }
+  function stockText(med) {
+    var t = L.totalStock(med);
+    if (t === null) return '<span class="muted">nicht erfasst</span>';
+    var s = med.stock;
+    return '<span class="num"><b>' + fmt(t) + '</b> Stück</span><div class="sub num">' + s.sealed + ' × ' + fmt(med.packSize) + ' + ' + fmt(s.open) + ' lose</div>';
+  }
+  function reachText(med) {
+    var st = L.status(med, state.settings);
+    if (st.days == null) return '<span class="muted">–</span>';
+    return '<span class="num">' + Math.floor(st.days) + ' Tage</span>';
+  }
+  function stepper(actName, attrs, valueHtml, small) {
+    return '<div class="stepper' + (small ? ' sm' : '') + '"><button type="button" aria-label="weniger" data-act="' + actName + '" ' + attrs + ' data-d="-1">−</button>' + valueHtml + '<button type="button" aria-label="mehr" data-act="' + actName + '" ' + attrs + ' data-d="1">+</button></div>';
+  }
+  function showToast(msg) {
+    var el = document.getElementById('toast');
+    el.textContent = msg; el.classList.remove('hidden');
+    clearTimeout(showToast.t);
+    showToast.t = setTimeout(function () { el.classList.add('hidden'); }, 3200);
+  }
+
+  /* ---------- Kopf ---------- */
+  function urgentCount() { return state.meds.filter(function (m) { return L.status(m, state.settings).level === 'urgent'; }).length; }
+  function header() {
+    var tabs = [['overview', 'Bestand'], ['fill', 'Bef\u00fcllen'], ['order', 'Bestellung'], ['settings', 'Einstellungen']];
+    var u = urgentCount();
+    var who = state.settings.patient ? esc(state.settings.patient) + ' \u00b7 ' : '';
+    return '<header class="top"><div class="brand"><div class="brand-name"><div class="logo" aria-hidden="true"><i></i></div><div><h1>Medikationsplaner</h1><div class="sub">' + who + 'Stand ' + today() + '</div></div></div>' +
+      '<span class="chip ' + (u ? 'urgent' : 'ok') + '">' + (u ? CHIP.urgent[0] + ' ' + u + ' unter Schwelle' : CHIP.ok[0] + ' Best\u00e4nde ohne Warnung') + '</span></div>' +
+      '<nav class="tabs" aria-label="Bereiche">' + tabs.map(function (t) {
+        var badge = (t[0] === 'order' && u) ? '<span class="badge">' + u + '</span>' : '';
+        return '<button class="tab' + (t[0] === 'fill' ? ' tab-fill' : '') + '" data-act="tab" data-tab="' + t[0] + '"' + (ui.tab === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + badge + '</button>';
+      }).join('') + '</nav></header>';
+  }
+
+  /* ---------- Reiter: Bestand ---------- */
+  var ORDER = { urgent: 0, bundle: 1, unknown: 2, ok: 3, none: 4 };
+  function viewEmpty() {
+    return '<section class="card stack"><h2>Noch keine Pr\u00e4parate</h2><p>Importiere Deinen Startplan unter Einstellungen \u2192 Sicherung: \u201eDatei w\u00e4hlen\u201c, dann \u201eWiederherstellen\u201c. Oder lege die Pr\u00e4parate einzeln an.</p>' +
+      '<div class="row"><button class="btn primary" data-act="toBackup">Startplan importieren</button><button class="btn" data-act="medNew">Pr\u00e4parat hinzuf\u00fcgen</button></div></section>';
+  }
+  function viewOverview() {
+    if (!state.meds.length) return viewEmpty();
+    var s = state.settings, plan = L.orderPlan(state.meds, s), out = [];
+    if (!storeOk) out.push('<div class="banner warn"><div><strong>Speicher nicht verfügbar</strong>Änderungen gehen beim Schließen verloren. Bitte unter Einstellungen eine Sicherung erstellen.</div></div>');
+    if (plan.hint !== 'none') {
+      var names = plan.urgent.map(function (m) { return esc(m.name); }).join(', ');
+      var more = plan.bundle.length;
+      var text = plan.hint === 'urgent'
+        ? '<strong>' + plan.urgent.length + ' ' + (plan.urgent.length === 1 ? 'Präparat' : 'Präparate') + ' unter der Bestellschwelle</strong>' + names + (more ? '. ' + more + ' weitere liegen im Bestellfenster und lassen sich mitbestellen.' : '.')
+        : '<strong>Sammelbestellung sinnvoll</strong>' + plan.bundle.length + ' Präparate liegen im Bestellfenster.';
+      out.push('<div class="banner ' + (plan.hint === 'urgent' ? 'bad' : 'warn') + '"><div>' + text + '</div><button class="btn" data-act="tab" data-tab="order">Bestellliste öffnen</button></div>');
+    }
+    var unknown = state.meds.filter(function (m) { return L.status(m, s).level === 'unknown'; }).length;
+    if (unknown) out.push('<div class="banner info"><div><strong>Für ' + unknown + ' Präparate fehlt der Bestand</strong>Packungsgröße und Bestand beim jeweiligen Präparat eintragen, dann rechnet die App mit.</div><button class="btn" data-act="tab" data-tab="plan">Bestände erfassen</button></div>');
+    var age = state.lastExport ? Math.floor((Date.now() - state.lastExport) / 864e5) : null;
+    if (age === null || age > 14) out.push('<div class="banner warn"><div><strong>' + (age === null ? 'Noch keine Sicherung' : 'Letzte Sicherung vor ' + age + ' Tagen') + '</strong>Die Daten liegen nur auf diesem Gerät.</div><button class="btn" data-act="tab" data-tab="settings">Sicherung erstellen</button></div>');
+
+    var run = state.run, runCard;
+    if (run && !run.finished) {
+      runCard = '<div class="card row"><div class="grow"><h2>Durchgang läuft</h2><p class="muted">' + run.days + ' Tage, Präparat ' + Math.min(run.idx + 1, run.queue.length) + ' von ' + run.queue.length + '</p></div><button class="btn primary" data-act="tab" data-tab="fill">Fortsetzen</button></div>';
+    } else {
+      runCard = '<div class="card row"><div class="grow"><h2>Nächste Befüllung</h2><p class="muted">' + (state.lastRun ? 'Letzter Durchgang: ' + stamp(state.lastRun.ts) + ' (' + state.lastRun.days + ' Tage)' : 'Noch kein Durchgang protokolliert') + '</p></div><button class="btn primary" data-act="tab" data-tab="fill">Befüllung vorbereiten</button></div>';
+    }
+    var rows = state.meds.map(function (m, i) { return { m: m, i: i, st: L.status(m, s) }; });
+    rows.sort(function (a, b) { return (ORDER[a.st.level] - ORDER[b.st.level]) || (a.i - b.i); });
+    var table = '<div class="table"><div class="tr stock head"><div>Präparat</div><div>Plan</div><div>Bestand</div><div>Reichweite</div><div>Status</div><div></div></div>' +
+      rows.map(function (r) {
+        var m = r.m;
+        return '<div class="tr stock ' + r.st.level + '"><div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub">' + esc(m.effect) + '</div></div>' +
+          '<div class="num" title="Morgens–Mittags–Abends–Nacht">' + notation(m) + '</div><div>' + stockText(m) + '</div><div>' + reachText(m) + '</div><div>' + chip(r.st.level) + '</div>' +
+          '<div>' + (L.isTracked(m) ? '<button class="btn sm" data-act="receiveOpen" data-id="' + m.id + '">+ Eingang</button>' : '') + '</div></div>';
+      }).join('') + '</div>';
+    out.push(runCard);
+    out.push('<section class="card"><div class="card-head"><h2>Bestand und Reichweite</h2><span class="sub">Plan = Morgens–Mittags–Abends–Nacht, sortiert nach Dringlichkeit</span></div>' + table + '</section>');
+    return out.join('');
+  }
+
+  /* ---------- Reiter: Befuellen ---------- */
+  function buildQueue() { return state.meds.filter(function (m) { return m.fill !== false && L.dailyDose(m) > 0; }).map(function (m) { return m.id; }); }
+  function normalizeRun() {
+    var r = state.run; if (!r) return;
+    var keep = r.queue.filter(function (id) { return getMed(id); });
+    if (keep.length !== r.queue.length) { r.queue = keep; r.idx = Math.min(r.idx, Math.max(0, keep.length - 1)); }
+    if (!r.queue.length) r.finished = true;
+  }
+  function viewFill() {
+    normalizeRun();
+    var run = state.run;
+    if (!run) return viewFillStart();
+    if (run.finished) return viewFillSummary();
+    return viewFillCard();
+  }
+  function viewFillStart() {
+    var days = ui.runDays || state.settings.defaultDays;
+    var queue = buildQueue();
+    var skipped = state.meds.filter(function (m) { return queue.indexOf(m.id) < 0; });
+    var rows = queue.map(function (id) {
+      var m = getMed(id), need = reqPieces(m, days), t = L.totalStock(m), warn = '';
+      if (m.track !== false) {
+        if (t === null) warn = '<span class="chip unknown">○ Bestand nicht erfasst</span>';
+        else if (t < need) warn = '<span class="chip urgent">▲ Bestand reicht nicht (' + fmt(t) + ')</span>';
+      }
+      return '<div class="tr" style="grid-template-columns:minmax(180px,2fr) 1fr 1fr 1.6fr;"><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="num">' + fmt(L.dailyDose(m)) + ' pro Tag</div><div class="num"><b>' + L.pieceLabel(need) + '</b></div><div>' + warn + '</div></div>';
+    }).join('');
+    var input = '<input type="text" inputmode="numeric" aria-label="Anzahl Tage" id="runDaysInput" data-field="runDays" value="' + days + '">';
+    return '<section class="card stack"><div class="card-head"><h2>Durchgang vorbereiten</h2></div><div class="row"><span style="font-weight:600">Die Behälter werden gefüllt für</span>' +
+      stepper('runDays', '', input, false) + '<span style="font-weight:600">Tage</span><span class="grow"></span><button class="btn primary" data-act="runStart"' + (queue.length ? '' : ' disabled') + '>Befüllung starten</button></div>' +
+      '<div class="table">' + rows + '</div>' +
+      (skipped.length ? '<p class="sub">Nicht in der Befüllung: ' + skipped.map(function (m) { return esc(m.name); }).join(', ') + '</p>' : '') + '</section>';
+  }
+  function viewFillCard() {
+    var run = state.run, med = getMed(run.queue[run.idx]);
+    var days = run.days, need = reqPieces(med, days), res = run.results[med.id], daily = L.dailyDose(med);
+    var prog = run.queue.map(function (id, i) {
+      var r = run.results[id], cls = i === run.idx ? 'current' : (r ? r.status : '');
+      var m = getMed(id);
+      return '<button class="' + cls + '" data-act="runJump" data-i="' + i + '" aria-label="' + esc(m ? m.name : '') + '"></button>';
+    }).join('');
+    var slots = SLOTS.filter(function (s) { return med.doses[s[0]] > 0; }).map(function (s) {
+      var d = med.doses[s[0]];
+      return '<div class="slot">' + s[1] + ' <b>' + fmt(d) + '</b> <span class="sub num">× ' + days + ' = ' + fmt(L.round2(d * days)) + '</span></div>';
+    }).join('');
+    var t = L.totalStock(med), stockLine;
+    if (med.track === false) stockLine = '';
+    else if (t === null) stockLine = '<p class="sub">Bestand nicht erfasst. Die Buchung wird nur protokolliert.</p>';
+    else stockLine = '<p class="sub num">Bestand vorher: ' + fmt(t) + ' Stück' + (t < need ? ' – <b style="color:var(--bad)">reicht nicht für ' + fmt(need) + '</b>' : '') + '</p>';
+    var photo = med.photo
+      ? '<div class="photo"><img alt="Foto ' + esc(med.name) + '" src="' + med.photo + '"></div><button class="btn quiet sm" data-act="photoPickMed" data-id="' + med.id + '">Foto ändern</button>'
+      : '<div class="photo"><div><div style="font-size:2.2rem;line-height:1.5" aria-hidden="true">◯</div><p>Noch kein Foto</p><p style="margin-top:10px"><button class="btn" data-act="photoPickMed" data-id="' + med.id + '">Foto aufnehmen</button></p></div></div>';
+    var status = res ? '<span class="chip ' + (res.status === 'done' ? 'ok' : 'bundle') + '">' + (res.status === 'done' ? '● Gebucht: ' + L.pieceLabel(res.pieces) : '◆ Übersprungen') + '</span>' : '';
+    var custom = '';
+    if (ui.custom) {
+      var cv = '<input type="text" inputmode="decimal" id="customVal" aria-label="Andere Stückzahl" data-custom="1" value="' + esc(ui.customVal) + '">';
+      custom = '<div class="card" style="background:var(--surface-2)"><div class="row">' + stepper('customStep', '', cv, false) + '<span class="sub">Stück, Schritte ±½</span></div><p style="margin-top:12px"><button class="btn primary" style="width:100%" data-act="runCustomConfirm">Weiter (bestätigen)</button></p></div>';
+    }
+    return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Präparat ' + (run.idx + 1) + ' von ' + run.queue.length + '</h2><button class="btn sm quiet" data-act="runAbort">Durchgang abbrechen</button></div>' +
+      '<div class="progress" role="group" aria-label="Fortschritt">' + prog + '</div>' +
+      '<div class="fillgrid"><div class="stack">' + photo + '</div><div class="stack">' +
+      '<div><div class="pillname">' + esc(med.name) + '</div><div class="muted">' + esc(med.strength) + (med.effect ? ' · ' + esc(med.effect) : '') + '</div>' + (med.note ? '<div class="sub">' + esc(med.note) + '</div>' : '') + '</div>' +
+      '<div class="slots">' + slots + '</div>' +
+      '<div><div class="need">' + L.pieceLabel(need) + '</div><div class="sub num">' + days + ' Tage × ' + fmt(daily) + ' pro Tag</div></div>' + stockLine + status +
+      '<button class="btn primary big" data-act="runConfirm">✓ ' + L.pieceLabel(need) + ' verarbeitet</button>' +
+      '<button class="btn big" style="min-height:60px;font-size:1.1rem" data-act="runCustomToggle" aria-expanded="' + (ui.custom ? 'true' : 'false') + '">Andere Stückzahl</button>' + custom +
+      '<div class="row"><button class="btn" data-act="runBack"' + (run.idx === 0 ? ' disabled' : '') + '>← Zurück</button><button class="btn grow" data-act="runSkip">Weiter (überspringen) →</button></div>' +
+      '</div></div></section>';
+  }
+  function viewFillSummary() {
+    var run = state.run, done = 0, skipped = 0, short = 0;
+    var rows = run.queue.map(function (id, i) {
+      var m = getMed(id), r = run.results[id];
+      if (r && r.status === 'done') { done++; if (r.shortfall > 0) short++; } else skipped++;
+      var chipHtml = r && r.status === 'done' ? '<span class="chip ok">● ' + L.pieceLabel(r.pieces) + '</span>' + (r.shortfall > 0 ? ' <span class="chip urgent">▲ ' + fmt(r.shortfall) + ' fehlten im Bestand</span>' : '') : '<span class="chip bundle">◆ Übersprungen</span>';
+      return '<div class="tr" style="grid-template-columns:minmax(180px,2fr) 2fr auto;"><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div>' + chipHtml + '</div><div>' + (!r || r.status !== 'done' ? '<button class="btn sm" data-act="runJump" data-i="' + i + '">Nachholen</button>' : '<button class="btn sm quiet" data-act="runJump" data-i="' + i + '">Ändern</button>') + '</div></div>';
+    }).join('');
+    var plan = L.orderPlan(state.meds, state.settings);
+    var hint = plan.hint !== 'none' ? '<div class="banner ' + (plan.hint === 'urgent' ? 'bad' : 'warn') + '"><div><strong>' + (plan.hint === 'urgent' ? 'Nachbestellung nötig' : 'Sammelbestellung sinnvoll') + '</strong>' + (plan.urgent.length + plan.bundle.length) + ' Präparate haben die Schwelle bzw. das Bestellfenster erreicht.</div><button class="btn" data-act="runFinishOrder">Zur Bestellliste</button></div>' : '';
+    return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Durchgang fertig</h2><span class="sub">' + done + ' gebucht, ' + skipped + ' übersprungen' + (short ? ', ' + short + ' mit Fehlmenge' : '') + '</span></div>' + hint + '<div class="table">' + rows + '</div>' +
+      '<div class="row"><button class="btn" data-act="runBackToLast">← Zurück</button><span class="grow"></span><button class="btn primary" data-act="runFinish">Durchgang beenden</button></div></section>';
+  }
+
+  /* ---------- Reiter: Medikamente ---------- */
+  function viewPlan() {
+    var head = '<div class="tr plan head"><div>Präparat</div>' + SLOTS.map(function (s) { return '<div class="slotcell">' + s[1].replace('Zur ', '') + '</div>'; }).join('') + '<div>Packung</div><div></div></div>';
+    var rows = state.meds.map(function (m, i) {
+      var cells = SLOTS.map(function (s) { var d = m.doses[s[0]]; return '<div class="slotcell' + (d ? '' : ' zero') + '">' + (d ? fmt(d) : '–') + '</div>'; }).join('');
+      var pack = m.track === false ? '<span class="muted">nicht geführt</span>' : (m.packSize ? '<span class="num">' + fmt(m.packSize) + ' Stück</span>' : '<span class="muted">Größe fehlt</span>');
+      return '<div class="tr plan"><div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub">' + esc(m.effect) + (m.fill === false ? ' · nicht in Befüllung' : '') + '</div></div>' + cells + '<div>' + pack + '</div>' +
+        '<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm quiet" aria-label="nach oben" data-act="medMove" data-id="' + m.id + '" data-d="-1"' + (i === 0 ? ' disabled' : '') + '>▲</button><button class="btn sm quiet" aria-label="nach unten" data-act="medMove" data-id="' + m.id + '" data-d="1"' + (i === state.meds.length - 1 ? ' disabled' : '') + '>▼</button><button class="btn sm" data-act="medEdit" data-id="' + m.id + '">Bearbeiten</button></div></div>';
+    }).join('');
+    return '<section class="card"><div class="card-head"><h2>Medikamente und Tagesplan</h2><button class="btn primary" data-act="medNew">+ Präparat hinzufügen</button></div><p class="sub" style="margin-bottom:8px">Angaben in Tabletten pro Zeitfenster, ½ = halbe Tablette.</p><div class="table">' + head + rows + '</div></section>';
+  }
+
+  /* ---------- Reiter: Bestellung ---------- */
+  function orderItems() {
+    var plan = L.orderPlan(state.meds, state.settings);
+    if (ui.orderSel === null) { ui.orderSel = {}; plan.preselect.forEach(function (m) { ui.orderSel[m.id] = true; }); }
+    return plan;
+  }
+  function packsFor(m) {
+    return ui.orderPacks[m.id] != null ? ui.orderPacks[m.id] : L.suggestedPacks(m, state.settings);
+  }
+  function selectedOrder() {
+    return state.meds.filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; }).map(function (m) {
+      return { name: m.name, strength: m.strength, packs: packsFor(m), packSize: m.packSize };
+    });
+  }
+  function orderRow(m) {
+    var st = L.status(m, state.settings), on = !!(ui.orderSel && ui.orderSel[m.id]);
+    var t = L.totalStock(m);
+    var info = t === null ? 'Bestand nicht erfasst' : fmt(t) + ' Stück, ' + (st.days != null ? 'Reichweite ' + Math.floor(st.days) + ' Tage' : '');
+    var pk = m.packSize ? ' à ' + fmt(m.packSize) : ' (Größe fehlt)';
+    return '<div class="tr ' + st.level + '" style="grid-template-columns:36px minmax(180px,2fr) 1.6fr auto;"><div><input type="checkbox" style="width:26px;height:26px;accent-color:var(--accent)" aria-label="' + esc(m.name) + ' bestellen" data-act="orderToggle" data-id="' + m.id + '"' + (on ? ' checked' : '') + '></div>' +
+      '<div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub num">' + info + '</div></div><div>' + chip(st.level) + '</div>' +
+      '<div class="row" style="gap:8px">' + stepper('orderPacks', 'data-id="' + m.id + '"', '<input type="text" inputmode="numeric" aria-label="Packungen" data-field="orderPacks" data-id="' + m.id + '" value="' + packsFor(m) + '">', true) + '<span class="sub">Pack.' + pk + '</span></div></div>';
+  }
+  function viewOrder() {
+    var plan = orderItems(), s = state.settings;
+    var items = selectedOrder();
+    var text = L.buildOrderText(items, s, today());
+    var subject = L.buildSubject(s);
+    var mail = 'mailto:' + encodeURIComponent(s.mailTo || '').replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(text);
+    var dis = items.length ? '' : ' disabled';
+    function group(title, list, note) {
+      if (!list.length) return '';
+      return '<section class="card"><div class="card-head"><h2>' + title + '</h2><span class="sub">' + note + '</span></div><div class="table">' + list.map(orderRow).join('') + '</div></section>';
+    }
+    var intro = plan.hint === 'urgent' ? '<div class="banner bad"><div><strong>Nachbestellung nötig</strong>Dringende Präparate und alle im Bestellfenster sind vorausgewählt. Du kannst die Auswahl ändern.</div></div>'
+      : plan.hint === 'bundle' ? '<div class="banner warn"><div><strong>Sammelbestellung sinnvoll</strong>' + (plan.urgent.length + plan.bundle.length) + ' Präparate liegen im Bestellfenster (ab ' + s.bundleMinCount + ' wird vorgeschlagen).</div></div>'
+      : '<div class="banner info"><div><strong>Aktuell keine Bestellung nötig</strong>Du kannst trotzdem Präparate auswählen.</div></div>';
+    var winText = s.mode === 'days' ? 'Reichweite unter ' + s.urgentDays + ' Tagen oder höchstens ' + s.minPieces + ' Stück' : 'höchstens ' + s.minPieces + ' Stück';
+    var fenster = s.mode === 'days' ? 'Reichweite unter ' + s.bundleDays + ' Tagen' : 'höchstens ' + s.bundlePieces + ' Stück';
+    var out = intro + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst');
+    out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste (' + items.length + ')</h2><span class="sub">Menge je Präparat deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
+      '<div class="formgrid"><label class="field">Empfänger<input type="email" id="mailTo" data-set="mailTo" value="' + esc(s.mailTo) + '" placeholder="praxis@beispiel.de" autocomplete="off"></label><label class="field">Betreff<input type="text" data-set="mailSubject" value="' + esc(s.mailSubject) + '"></label></div>' +
+      '<label class="field">Text<textarea readonly id="orderText" rows="' + Math.min(18, items.length + 8) + '">' + esc(text) + '</textarea><span class="hint">Einleitung und Gruß lassen sich unter Einstellungen ändern.</span></label>' +
+      '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button></div>' +
+      '<p class="sub">Die Mail wird nicht automatisch gesendet. Du prüfst sie im Mailprogramm und sendest sie selbst. Eingang der Lieferung unter „Bestand“ mit „+ Eingang“ buchen.</p></section>';
+    return out;
+  }
+
+  /* ---------- Reiter: Protokoll ---------- */
+  function logText(e) {
+    if (e.type === 'fill') return 'Befüllt: <b>' + esc(e.medName) + '</b> – ' + L.pieceLabel(e.pieces) + (e.days ? ' (' + e.days + ' Tage)' : '') + (e.shortfall > 0 ? ' <span class="chip urgent">▲ ' + fmt(e.shortfall) + ' fehlten im Bestand</span>' : '');
+    if (e.type === 'receive') return 'Wareneingang: <b>' + esc(e.medName) + '</b> – ' + e.packs + (e.packs === 1 ? ' Packung' : ' Packungen');
+    if (e.type === 'adjust') return 'Bestand geändert: <b>' + esc(e.medName) + '</b> – ' + esc(e.text || '');
+    if (e.type === 'skip') return 'Übersprungen: <b>' + esc(e.medName) + '</b>';
+    return esc(e.text || '');
+  }
+  function viewLog() {
+    if (!state.log.length) return '<section class="card"><h2>Protokoll</h2><p class="muted" style="margin-top:8px">Noch keine Buchungen.</p></section>';
+    var rows = state.log.slice(0, 300).map(function (e) {
+      var undo = !e.reverted && (e.type === 'fill' || e.type === 'receive') ? '<button class="btn sm" data-act="logUndo" data-id="' + e.id + '">Zurücknehmen</button>' : (e.reverted ? '<span class="sub">zurückgenommen</span>' : '');
+      return '<div class="log' + (e.reverted ? ' reverted' : '') + '"><div class="sub num">' + stamp(e.ts) + '</div><div>' + logText(e) + '</div><div>' + undo + '</div></div>';
+    }).join('');
+    return '<section class="card"><div class="card-head"><h2>Protokoll</h2><span class="sub">neueste zuerst, die letzten 300 Einträge</span></div>' + rows + '</section>';
+  }
+
+  /* ---------- Reiter: Einstellungen ---------- */
+  function numField(label, key, hint) {
+    return '<label class="field">' + label + '<input type="text" inputmode="numeric" data-set="' + key + '" value="' + state.settings[key] + '">' + (hint ? '<span class="hint">' + hint + '</span>' : '') + '</label>';
+  }
+  function viewGeneral() {
+    var s = state.settings;
+    return '<section class="card stack"><h2>Allgemein und Bestellung</h2><div class="formgrid">' +
+      '<label class="field">Name des Patienten<input type="text" data-set="patient" value="' + esc(s.patient) + '"><span class="hint">Erscheint in Kopfzeile, Bestelltext und Medikationsplan.</span></label>' +
+      '<label class="field">Geburtsdatum<input type="text" data-set="patientDob" value="' + esc(s.patientDob) + '" placeholder="TT.MM.JJJJ"><span class="hint">Nur f\u00fcr den Medikationsplan.</span></label>' +
+      '<label class="field">Plan erstellt von (optional)<input type="text" data-set="planIssuer" value="' + esc(s.planIssuer) + '"><span class="hint">Erscheint im Kopf des Medikationsplans.</span></label>' +
+      '<label class="field">Empfänger der Bestellung (E-Mail)<input type="email" data-set="mailTo" value="' + esc(s.mailTo) + '" autocomplete="off"></label>' +
+      '<label class="field">Betreff<input type="text" data-set="mailSubject" value="' + esc(s.mailSubject) + '"><span class="hint">Mit {patient} wird der Name des Patienten eingesetzt.</span></label></div>' +
+      '<label class="field">Einleitung<textarea data-set="mailIntro" rows="3" style="font-family:inherit">' + esc(s.mailIntro) + '</textarea></label>' +
+      '<label class="field">Grußzeile<textarea data-set="mailOutro" rows="2" style="font-family:inherit">' + esc(s.mailOutro) + '</textarea></label></section>' +
+      '<section class="card stack"><h2>Schwellen und Befüllung</h2><div class="formgrid">' +
+      numField('Standard-Durchgang (Tage)', 'defaultDays', 'Meist 7 bis 11.') + numField('Harte Untergrenze (Stück)', 'minPieces', 'Unter oder bei diesem Bestand immer „jetzt bestellen“.') +
+      '<label class="field">Schwellen rechnen in<select data-set="mode"><option value="days"' + (s.mode === 'days' ? ' selected' : '') + '>Tagen Reichweite (empfohlen)</option><option value="pieces"' + (s.mode === 'pieces' ? ' selected' : '') + '>Stück</option></select><span class="hint">Tage ber\u00fccksichtigen, dass Pr\u00e4parate unterschiedlich viele Tabletten pro Tag brauchen.</span></label>' +
+      numField('Dringend ab Reichweite unter (Tage)', 'urgentDays', 'Gilt im Tage-Modus. Sinnvoll: Durchgang plus Lieferzeit.') + numField('Bestellfenster bis Reichweite (Tage)', 'bundleDays', 'Tage-Modus: Präparate darunter werden mitbestellt.') +
+      numField('Bestellfenster bis Bestand (Stück)', 'bundlePieces', 'Stück-Modus, z. B. 30.') + numField('Sammelbestellung ab Anzahl Präparaten', 'bundleMinCount', 'Ohne dringendes Präparat wird ab dieser Zahl im Fenster eine Sammelbestellung vorgeschlagen.') +
+      numField('Bestellmenge deckt (Tage)', 'targetDays', 'Packungszahl wird daraus vorgeschlagen.') + '</div></section>';
+  }
+  function viewBackup() {
+    return '<section class="card stack"><h2>Sicherung</h2><p class="muted">Die Daten liegen nur in diesem Browser. Eine Sicherung als Datei (z. B. in iCloud Drive speichern) schützt vor Verlust.</p><div class="row"><button class="btn primary" data-act="exportShare">Sicherung als Datei</button><button class="btn" data-act="exportCopy">Sicherung als Text kopieren</button></div>' +
+      '<label class="field">Sicherung wiederherstellen (Datei oder Text)<input type="file" id="importFile" accept=".json,application/json"><textarea id="importText" data-import="1" placeholder="Sicherungstext hier einfügen" rows="3">' + esc(ui.importText) + '</textarea></label><div class="row"><button class="btn" data-act="importApply">Wiederherstellen</button></div>' +
+      '<p class="sub">Letzte Sicherung: ' + (state.lastExport ? stamp(state.lastExport) : 'noch keine') + '. Speicher: ' + (storeOk ? 'verfügbar' : '<b>nicht verfügbar</b>') + '.</p></section>' +
+      '<section class="card stack"><h2>Werkzeuge</h2><div class="row"><button class="btn" data-act="demoStock">Demo-Bestände einsetzen</button>' + (NEUTRAL ? '' : '<button class="btn danger" data-act="resetPlan">Startplan wiederherstellen</button>') + '</div><p class="sub">Demo-Bestände tragen Packungsgröße 100 ein, wo noch keine steht, und dienen nur zum Ausprobieren. Auf dem iPad: Teilen-Symbol, dann „Zum Home-Bildschirm“.</p></section>';
+  }
+
+
+  /* ---------- Einstellungen: Unterreiter ---------- */
+  var SUBS = [['general', 'Allgemein'], ['plan', 'Medikamente'], ['log', 'Protokoll'], ['print', 'Medikationsplan'], ['backup', 'Sicherung']];
+  function viewSettings() {
+    var nav = '<nav class="subtabs" aria-label="Einstellungen">' + SUBS.map(function (t) {
+      return '<button class="subtab" data-act="sub" data-sub="' + t[0] + '"' + (ui.sub === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>';
+    }).join('') + '</nav>';
+    var body = ui.sub === 'plan' ? viewPlan() : ui.sub === 'log' ? viewLog() : ui.sub === 'print' ? viewPrint() : ui.sub === 'backup' ? viewBackup() : viewGeneral();
+    return nav + body;
+  }
+
+  /* ---------- Medikationsplan (Vorschau, Druck, PDF) ---------- */
+  function planModel() {
+    var s = state.settings, d = new Date();
+    return {
+      name: s.patient, dob: s.patientDob, issuer: s.planIssuer,
+      printed: d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }),
+      rows: state.meds.map(function (m) {
+        return {
+          substance: m.substance || m.name, brand: m.brand || '', strength: m.strength || '', form: m.form || '',
+          doses: SLOTS.map(function (sl) { var v = m.doses[sl[0]]; return v ? fmt(v) : '0'; }),
+          unit: unitOf(m), hint: m.hint || '', reason: m.effect || ''
+        };
+      })
+    };
+  }
+  function planHtml(m) {
+    var head = ['Wirkstoff', 'Handelsname', 'Stärke', 'Form', 'mor-<br>gens', 'mit-<br>tags', 'ab-<br>ends', 'zur<br>Nacht', 'Einheit', 'Hinweise', 'Grund'];
+    var rows = m.rows.map(function (r) {
+      return '<tr><td>' + esc(r.substance) + '</td><td>' + esc(r.brand) + '</td><td>' + esc(r.strength) + '</td><td>' + esc(r.form) + '</td>' +
+        r.doses.map(function (d) { return '<td class="c">' + esc(d) + '</td>'; }).join('') + '<td>' + esc(r.unit) + '</td><td>' + esc(r.hint) + '</td><td>' + esc(r.reason) + '</td></tr>';
+    }).join('');
+    return '<div class="plan-doc"><div class="pd-head"><div class="pd-title">Medikationsplan</div>' +
+      '<div class="pd-mid">für: <b>' + esc(m.name || '–') + '</b><div>' + (m.issuer ? 'erstellt von: ' + esc(m.issuer) : 'erstellt mit: Medikationsplaner') + '</div></div>' +
+      '<div class="pd-right"><span>geb. am: <b>' + esc(m.dob || '–') + '</b></span><div>ausgedruckt: ' + esc(m.printed) + '</div></div></div>' +
+      '<table class="pd-table"><colgroup>' + ['15', '15', '7.9', '5.6', '4.1', '4.1', '4.1', '4.1', '6.6', '16.5', '17'].map(function (w) { return '<col style="width:' + w + '%">'; }).join('') + '</colgroup><thead><tr>' + head.map(function (h, i) { return '<th' + (i >= 4 && i <= 7 ? ' class="c"' : '') + '>' + h + '</th>'; }).join('') + '</tr></thead>' +
+      '<tbody><tr class="sec"><td colspan="11">Dauermedikation</td></tr>' + rows + '</tbody></table>' +
+      '<p class="pd-foot">Erstellt mit dem Medikationsplaner. Kein amtlicher bundeseinheitlicher Medikationsplan (kein Barcode). Die Medikation darf nur nach ärztlicher Anweisung geändert werden.</p></div>';
+  }
+  function pdfName() { return 'Medikationsplan_' + isoDay() + '.pdf'; }
+  function viewPrint() {
+    var m = planModel(), s = state.settings;
+    var subject = 'Medikationsplan' + (s.patient ? ' ' + s.patient : '');
+    var body = 'Guten Tag,\n\nanbei der aktuelle Medikationsplan (Stand ' + today() + ').\nBitte das gespeicherte PDF als Anhang hinzufügen.\n\n' + (s.mailOutro || '');
+    var mail = 'mailto:' + encodeURIComponent(s.mailTo || '').replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+    var sandbox = typeof window.claude !== 'undefined';
+    return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Medikationsplan</h2><span class="sub">' + m.rows.length + ' Positionen, aktueller Stand</span></div>' +
+      '<div class="row"><button class="btn primary" data-act="pdfShare">PDF teilen / per Mail senden</button><button class="btn" data-act="pdfSave">PDF speichern</button><button class="btn" data-act="planPrint">Drucken</button><a class="btn quiet" href="' + mail + '" data-act="orderMail">Mail-Entwurf ohne Anhang</a></div>' +
+      '<p class="sub">Auf dem iPad öffnet „PDF teilen“ das Teilen-Menü. Dort „Mail“ wählen, dann hängt das PDF als Anhang in der neuen Mail. „Drucken“ nutzt AirPrint.' + (sandbox ? ' In dieser Vorschau ist der Direktdruck gesperrt: PDF speichern und aus der Dateien-App drucken.' : '') + ' Wirkstoff, Handelsname, Form und Hinweise pflegst Du beim jeweiligen Präparat unter „Medikamente“.</p>' +
+      '<div class="paper-wrap">' + planHtml(m) + '</div></section>';
+  }
+
+  /* ---------- Modale ---------- */
+  function draftFromMed(m) {
+    var d = clone(m);
+    d.hasStock = !!m.stock; d.packSize = m.packSize ? String(m.packSize).replace('.', ',') : '';
+    d.sealed = m.stock ? String(m.stock.sealed) : ''; d.open = m.stock ? String(m.stock.open).replace('.', ',') : '';
+    d.doses = Object.assign({}, m.doses); d.unit = m.unit || 'Stück'; d.fill = m.fill !== false; d.track = m.track !== false;
+    return d;
+  }
+  function modalEdit(md) {
+    var d = md.draft, isNew = md.isNew;
+    var slots = SLOTS.map(function (s) {
+      var v = '<input type="text" inputmode="decimal" aria-label="' + s[1] + '" data-draft-dose="' + s[0] + '" value="' + fmt(d.doses[s[0]] || 0) + '">';
+      return '<label class="field">' + s[1] + stepper('draftDose', 'data-slot="' + s[0] + '"', v, false) + '</label>';
+    }).join('');
+    var photo = d.photo ? '<img alt="" src="' + d.photo + '" style="width:110px;height:82px;object-fit:contain;background:#fff;border-radius:10px;border:1px solid var(--line)">' : '<div class="photo" style="width:110px;height:82px;aspect-ratio:auto;font-size:.8rem;padding:4px">kein Foto</div>';
+    return '<div class="scrim" data-act="modalScrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="Präparat bearbeiten"><div class="card-head" style="margin-bottom:0"><h2>' + (isNew ? 'Präparat hinzufügen' : 'Präparat bearbeiten') + '</h2><button class="btn sm quiet" data-act="modalClose">Schließen</button></div>' +
+      '<div class="formgrid"><label class="field">Name<input type="text" id="dName" data-draft="name" value="' + esc(d.name) + '" autocomplete="off"></label><label class="field">Stärke<input type="text" data-draft="strength" value="' + esc(d.strength) + '" placeholder="z. B. 40 mg"></label>' +
+      '<label class="field">Wirkung (Grund im Plan)<input type="text" data-draft="effect" value="' + esc(d.effect) + '"></label><label class="field">Notiz (nur in der App)<input type="text" data-draft="note" value="' + esc(d.note) + '"></label></div>' +
+      '<h3>Angaben f\u00fcr den Medikationsplan</h3><div class="formgrid"><label class="field">Wirkstoff<input type="text" data-draft="substance" value="' + esc(d.substance) + '"></label><label class="field">Handelsname<input type="text" data-draft="brand" value="' + esc(d.brand) + '"></label>' +
+      '<label class="field">Form<input type="text" data-draft="form" value="' + esc(d.form) + '" placeholder="z. B. Tabl, RetTabl"></label><label class="field">Hinweise<input type="text" data-draft="hint" value="' + esc(d.hint) + '" placeholder="z. B. vor den Mahlzeiten"></label></div>' +
+      '<h3>Tagesplan (Tabletten pro Zeitfenster)</h3><div class="formgrid">' + slots + '</div>' +
+      '<label class="check"><input type="checkbox" data-draft-check="fill"' + (d.fill ? ' checked' : '') + '>In die Befüllung der Behälter einbeziehen</label>' +
+      '<label class="check"><input type="checkbox" data-draft-check="track"' + (d.track ? ' checked' : '') + '>Bestand führen</label>' +
+      (d.track ? '<div class="formgrid"><label class="field">Packungsgröße (Stück)<input type="text" inputmode="decimal" data-draft="packSize" value="' + esc(d.packSize) + '"></label><label class="field">Ungeöffnete Packungen<input type="text" inputmode="numeric" data-draft="sealed" value="' + esc(d.sealed) + '"></label><label class="field">Lose Stück (angebrochene Packung)<input type="text" inputmode="decimal" data-draft="open" value="' + esc(d.open) + '"></label></div><p class="sub">Beide Bestandsfelder leer lassen, wenn der Bestand noch nicht erfasst werden soll.</p>' : '') +
+      '<div class="row">' + photo + '<button class="btn" data-act="photoPickDraft">Foto aufnehmen oder wählen</button>' + (d.photo ? '<button class="btn quiet" data-act="photoRemoveDraft">Foto entfernen</button>' : '') + '</div>' +
+      '<div class="row">' + (!isNew ? '<button class="btn danger" data-act="medDelete">Löschen</button>' : '') + '<span class="grow"></span><button class="btn" data-act="modalClose">Abbrechen</button><button class="btn primary" data-act="modalSave">Speichern</button></div></div></div>';
+  }
+  function modalReceive(md) {
+    var m = getMed(md.id); if (!m) return '';
+    var ok = m.packSize > 0;
+    var v = '<input type="text" inputmode="numeric" aria-label="Packungen" data-receive="1" value="' + md.n + '">';
+    return '<div class="scrim" data-act="modalScrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="Wareneingang"><div class="card-head" style="margin-bottom:0"><h2>Wareneingang: ' + esc(m.name) + ' ' + esc(m.strength) + '</h2><button class="btn sm quiet" data-act="modalClose">Schließen</button></div>' +
+      (ok ? '<div class="row"><span style="font-weight:600">Erhaltene Packungen</span>' + stepper('receiveStep', '', v, false) + '<span class="sub">à ' + fmt(m.packSize) + ' Stück = ' + fmt(md.n * m.packSize) + ' Stück</span></div><div class="row"><span class="grow"></span><button class="btn" data-act="modalClose">Abbrechen</button><button class="btn primary" data-act="receiveConfirm">Eingang buchen</button></div>'
+        : '<p>Für dieses Präparat fehlt die Packungsgröße. Bitte zuerst im Eintrag ergänzen.</p><div class="row"><span class="grow"></span><button class="btn primary" data-act="receiveToEdit">Eintrag öffnen</button></div>') + '</div></div>';
+  }
+  function modalConfirm(md) {
+    return '<div class="scrim"><div class="sheet" role="alertdialog" aria-modal="true" aria-label="' + esc(md.title) + '"><h2>' + esc(md.title) + '</h2><p>' + esc(md.text) + '</p><div class="row"><span class="grow"></span><button class="btn" data-act="modalClose">Abbrechen</button><button class="btn ' + (md.danger ? 'danger' : 'primary') + '" data-act="confirmYes">' + esc(md.yes) + '</button></div></div></div>';
+  }
+  function renderModal() {
+    var el = document.getElementById('modal'), md = ui.modal;
+    el.innerHTML = !md ? '' : (md.type === 'edit' ? modalEdit(md) : md.type === 'receive' ? modalReceive(md) : modalConfirm(md));
+  }
+  function askConfirm(title, text, yes, danger, fn) { ui.confirmFn = fn; ui.modal = { type: 'confirm', title: title, text: text, yes: yes, danger: danger }; renderModal(); }
+
+  /* ---------- Rendern ---------- */
+  function render() {
+    var views = { overview: viewOverview, fill: viewFill, order: viewOrder, settings: viewSettings };
+    document.getElementById('app').innerHTML = header() + '<main>' + views[ui.tab]() + '</main>';
+  }
+  function go(tab) {
+    if (tab === 'plan' || tab === 'log') { ui.tab = 'settings'; ui.sub = tab; } else ui.tab = tab;
+    render(); window.scrollTo(0, 0);
+  }
+
+  /* ---------- Buchungen ---------- */
+  function logPush(e) { e.id = uid(); e.ts = Date.now(); state.log.unshift(e); return e; }
+  function resetCard() { ui.custom = false; ui.customVal = ''; }
+  function advance() {
+    var run = state.run; resetCard();
+    run.idx++;
+    if (run.idx >= run.queue.length) { run.idx = run.queue.length - 1; run.finished = true; }
+    save(); render(); window.scrollTo(0, 0);
+  }
+  function revertEntry(e) {
+    if (e.reverted) return;
+    var med = getMed(e.medId);
+    if (med && med.stock) {
+      if (e.type === 'fill' && e.applied > 0) med.stock = L.restore(med.stock, med.packSize, e.applied);
+      else if (e.type === 'receive') med.stock = L.addPacks(med.stock, -e.packs);
+    }
+    e.reverted = true;
+    if (state.run) for (var k in state.run.results) { if (state.run.results[k].logId === e.id) delete state.run.results[k]; }
+  }
+  function bookFill(pieces) {
+    var run = state.run, med = getMed(run.queue[run.idx]);
+    var prev = run.results[med.id];
+    if (prev && prev.logId) { var pe = state.log.filter(function (x) { return x.id === prev.logId; })[0]; if (pe) revertEntry(pe); }
+    var applied = 0, shortfall = 0;
+    if (med.track !== false && med.stock) { var r = L.deduct(med.stock, med.packSize, pieces); med.stock = r.stock; applied = r.applied; shortfall = r.shortfall; }
+    var e = logPush({ type: 'fill', medId: med.id, medName: med.name, pieces: pieces, applied: applied, shortfall: shortfall, days: run.days, runId: run.id });
+    run.results[med.id] = { status: 'done', pieces: pieces, logId: e.id, shortfall: shortfall };
+    ui.orderSel = null; ui.orderPacks = {};
+    if (shortfall > 0) showToast('Bestand reichte nicht: ' + fmt(shortfall) + ' Stück fehlten bei ' + med.name);
+    advance();
+  }
+
+  /* ---------- Aktionen ---------- */
+  var actions = {
+    tab: function (d) { go(d.tab); },
+    sub: function (d) { ui.sub = d.sub; render(); },
+    toBackup: function () { ui.tab = 'settings'; ui.sub = 'backup'; render(); window.scrollTo(0, 0); },
+    modalClose: function () { ui.modal = null; ui.confirmFn = null; renderModal(); },
+    modalScrim: function (d, ev) { if (ev.target.classList.contains('scrim') && ui.modal && ui.modal.type !== 'edit') { ui.modal = null; renderModal(); } },
+    confirmYes: function () { var fn = ui.confirmFn; ui.modal = null; ui.confirmFn = null; renderModal(); if (fn) fn(); },
+
+    runDays: function (d) { var cur = parseInt(document.getElementById('runDaysInput').value, 10) || ui.runDays || state.settings.defaultDays; ui.runDays = Math.max(1, Math.min(31, cur + parseInt(d.d, 10))); render(); },
+    runStart: function () {
+      var days = ui.runDays || state.settings.defaultDays;
+      state.run = { id: uid(), startedAt: Date.now(), days: days, queue: buildQueue(), idx: 0, results: {}, finished: false };
+      resetCard(); save(); render(); window.scrollTo(0, 0);
+    },
+    runConfirm: function () { var run = state.run, med = getMed(run.queue[run.idx]); bookFill(reqPieces(med, run.days)); },
+    runCustomToggle: function () {
+      ui.custom = !ui.custom;
+      if (ui.custom) { var run = state.run, med = getMed(run.queue[run.idx]); ui.customVal = String(reqPieces(med, run.days)).replace('.', ','); }
+      render();
+    },
+    customStep: function (d) { var cur = L.parseNum(document.getElementById('customVal').value); if (isNaN(cur)) cur = 0; ui.customVal = String(Math.max(0, L.round2(cur + 0.5 * parseInt(d.d, 10)))).replace('.', ','); render(); },
+    runCustomConfirm: function () {
+      var v = L.parseNum(ui.customVal);
+      if (isNaN(v) || v <= 0) { showToast('Bitte eine Stückzahl größer als 0 eingeben'); return; }
+      bookFill(L.round2(v));
+    },
+    runSkip: function () {
+      var run = state.run, med = getMed(run.queue[run.idx]), prev = run.results[med.id];
+      if (prev && prev.logId) { var pe = state.log.filter(function (x) { return x.id === prev.logId; })[0]; if (pe) revertEntry(pe); }
+      run.results[med.id] = { status: 'skipped' };
+      logPush({ type: 'skip', medId: med.id, medName: med.name, runId: run.id });
+      advance();
+    },
+    runBack: function () { var run = state.run; if (run.idx > 0) { run.idx--; resetCard(); save(); render(); } },
+    runJump: function (d) { var run = state.run; run.idx = parseInt(d.i, 10); run.finished = false; resetCard(); save(); render(); window.scrollTo(0, 0); },
+    runBackToLast: function () { var run = state.run; run.finished = false; run.idx = run.queue.length - 1; resetCard(); save(); render(); },
+    runAbort: function () { askConfirm('Durchgang abbrechen?', 'Bereits gebuchte Präparate bleiben gebucht. Du kannst später einen neuen Durchgang starten.', 'Abbrechen und beenden', true, function () { state.run = null; save(); render(); }); },
+    runFinish: function () {
+      var run = state.run, done = 0; for (var k in run.results) if (run.results[k].status === 'done') done++;
+      state.lastRun = { ts: Date.now(), days: run.days, done: done }; state.run = null; ui.orderSel = null; save(); go('overview'); showToast('Durchgang beendet');
+    },
+    runFinishOrder: function () { var run = state.run; state.lastRun = { ts: Date.now(), days: run.days }; state.run = null; ui.orderSel = null; save(); go('order'); },
+
+    photoPickMed: function (d) { ui.photoTarget = { id: d.id }; document.getElementById('photoInput').click(); },
+    photoPickDraft: function () { ui.photoTarget = { draft: true }; document.getElementById('photoInput').click(); },
+    photoRemoveDraft: function () { ui.modal.draft.photo = null; renderModal(); },
+
+    medNew: function () { ui.modal = { type: 'edit', isNew: true, draft: draftFromMed({ id: uid(), name: '', strength: '', effect: '', note: '', doses: { morgens: 1 }, packSize: null, stock: null, photo: null }) }; renderModal(); },
+    medEdit: function (d) { var m = getMed(d.id); ui.modal = { type: 'edit', id: m.id, isNew: false, draft: draftFromMed(m) }; renderModal(); },
+    medMove: function (d) {
+      var i = state.meds.indexOf(getMed(d.id)), j = i + parseInt(d.d, 10);
+      if (j < 0 || j >= state.meds.length) return;
+      var t = state.meds[i]; state.meds[i] = state.meds[j]; state.meds[j] = t; save(); render();
+    },
+    draftDose: function (d) {
+      var dr = ui.modal.draft, cur = dr.doses[d.slot] || 0;
+      dr.doses[d.slot] = Math.max(0, Math.min(9.5, L.round2(cur + 0.5 * parseInt(d.d, 10)))); renderModal();
+    },
+    modalSave: function () {
+      var dr = ui.modal.draft;
+      if (!dr.name.trim()) { showToast('Bitte einen Namen eintragen'); return; }
+      var doses = {}; SLOTS.forEach(function (s) { if (dr.doses[s[0]] > 0) doses[s[0]] = dr.doses[s[0]]; });
+      var pack = dr.track ? L.parseNum(dr.packSize) : NaN;
+      var stock = null;
+      if (dr.track && (dr.sealed !== '' || dr.open !== '')) {
+        if (isNaN(pack) || pack <= 0) { showToast('Zum Erfassen des Bestands bitte die Packungsgröße eintragen'); return; }
+        var sealed = dr.sealed === '' ? 0 : Math.max(0, Math.floor(L.parseNum(dr.sealed)) || 0);
+        var open = dr.open === '' ? 0 : Math.max(0, L.parseNum(dr.open) || 0);
+        stock = { sealed: sealed, open: L.round2(open) };
+      }
+      var m = {
+        id: dr.id, name: dr.name.trim(), strength: dr.strength.trim(), effect: dr.effect.trim(), note: dr.note.trim(), doses: doses,
+        substance: (dr.substance || '').trim(), brand: (dr.brand || '').trim(), form: (dr.form || '').trim(), hint: (dr.hint || '').trim(),
+        unit: dr.unit === 'Stück' ? undefined : dr.unit, fill: dr.fill, track: dr.track, packSize: (!isNaN(pack) && pack > 0) ? pack : null, stock: stock, photo: dr.photo || null
+      };
+      if (ui.modal.isNew) { state.meds.push(m); }
+      else {
+        var old = getMed(ui.modal.id), idx = state.meds.indexOf(old);
+        var before = L.totalStock(old), after = L.totalStock(m);
+        if (before !== after) logPush({ type: 'adjust', medId: m.id, medName: m.name, text: (before === null ? 'nicht erfasst' : fmt(before)) + ' → ' + (after === null ? 'nicht erfasst' : fmt(after)) + ' Stück' });
+        state.meds[idx] = m;
+      }
+      ui.orderSel = null; ui.orderPacks = {}; ui.modal = null; save(); renderModal(); render(); showToast('Gespeichert');
+    },
+    medDelete: function () {
+      var id = ui.modal.id, m = getMed(id);
+      askConfirm('Präparat löschen?', m.name + ' ' + m.strength + ' wird aus der Liste entfernt. Das Protokoll bleibt erhalten.', 'Löschen', true, function () {
+        state.meds = state.meds.filter(function (x) { return x.id !== id; }); ui.orderSel = null; save(); render(); showToast('Gelöscht');
+      });
+    },
+
+    receiveOpen: function (d) { ui.modal = { type: 'receive', id: d.id, n: 1 }; renderModal(); },
+    receiveStep: function (d) { var el = document.querySelector('[data-receive]'), cur = parseInt(el.value, 10) || 1; ui.modal.n = Math.max(1, Math.min(99, cur + parseInt(d.d, 10))); renderModal(); },
+    receiveToEdit: function () { var id = ui.modal.id; ui.modal = null; actions.medEdit({ id: id }); },
+    receiveConfirm: function () {
+      var el = document.querySelector('[data-receive]'), n = Math.max(1, parseInt(el.value, 10) || 1), m = getMed(ui.modal.id);
+      m.stock = L.addPacks(m.stock || { sealed: 0, open: 0 }, n);
+      logPush({ type: 'receive', medId: m.id, medName: m.name, packs: n });
+      ui.modal = null; ui.orderSel = null; ui.orderPacks = {}; save(); renderModal(); render(); showToast(n + (n === 1 ? ' Packung' : ' Packungen') + ' gebucht: ' + m.name);
+    },
+
+    orderToggle: function (d, ev) { ui.orderSel = ui.orderSel || {}; ui.orderSel[d.id] = ev.target.checked; render(); },
+    orderPacks: function (d) {
+      var m = getMed(d.id), el = document.querySelector('[data-field="orderPacks"][data-id="' + d.id + '"]'), cur = parseInt(el.value, 10) || packsFor(m);
+      ui.orderPacks[d.id] = Math.max(1, Math.min(99, cur + parseInt(d.d, 10))); render();
+    },
+    orderMail: function () { /* Link oeffnet das Mailprogramm */ },
+    orderShare: function () {
+      var items = selectedOrder(); if (!items.length) return;
+      shareFile('Bestellliste_' + isoDay() + '.txt', L.buildOrderText(items, state.settings, today()), 'text/plain');
+    },
+    orderCopy: function () { var items = selectedOrder(); if (items.length) copyText(L.buildOrderText(items, state.settings, today()), 'Bestellliste kopiert'); },
+
+    logUndo: function (d) {
+      var e = state.log.filter(function (x) { return x.id === d.id; })[0]; if (!e) return;
+      askConfirm('Buchung zurücknehmen?', 'Der Bestand von ' + e.medName + ' wird entsprechend korrigiert.', 'Zurücknehmen', false, function () { revertEntry(e); ui.orderSel = null; save(); render(); showToast('Zurückgenommen'); });
+    },
+
+    pdfShare: function () { shareFile(pdfName(), window.MediPdf.build(planModel()), 'application/pdf', true); },
+    pdfSave: function () { shareFile(pdfName(), window.MediPdf.build(planModel()), 'application/pdf', false); },
+    planPrint: function () {
+      var sh = document.getElementById('printSheet'); sh.innerHTML = planHtml(planModel());
+      try { window.print(); } catch (e) { showToast('Drucken ist hier nicht m\u00f6glich. Bitte PDF speichern.'); }
+    },
+    exportShare: function () { shareFile('Medikationsplaner_Sicherung_' + isoDay() + '.json', exportJson(), 'application/json'); markExport(); },
+    exportCopy: function () { copyText(exportJson(), 'Sicherung kopiert'); markExport(); },
+    importApply: function () {
+      var text = ui.importText.trim();
+      if (!text) { showToast('Bitte Datei wählen oder Text einfügen'); return; }
+      applyImport(text);
+    },
+    demoStock: function () {
+      var i = 0;
+      state.meds.forEach(function (m) {
+        if (!L.isTracked(m)) return;
+        var d = DEMO_STOCK[i++ % DEMO_STOCK.length];
+        if (!m.packSize) m.packSize = 100;
+        m.stock = { sealed: d[0], open: d[1] };
+      });
+      ui.orderSel = null; ui.orderPacks = {}; save(); render(); showToast('Demo-Bestände gesetzt (Packungsgröße 100 wo leer)');
+    },
+    resetPlan: function () {
+      askConfirm('Startplan wiederherstellen?', 'Alle Präparate, Bestände und Fotos werden durch den Plan von Oktober 2026 ersetzt. Einstellungen und Protokoll bleiben.', 'Wiederherstellen', true, function () {
+        state.meds = freshState().meds; state.run = null; ui.orderSel = null; ui.orderPacks = {}; save(); render(); showToast('Startplan geladen');
+      });
+    }
+  };
+
+  /* ---------- Export, Import, Teilen ---------- */
+  function exportJson() { return JSON.stringify(state, null, 1); }
+  function markExport() { state.lastExport = Date.now(); save(); }
+  function applyImport(text) {
+    var obj;
+    try { obj = JSON.parse(text); } catch (e) { showToast('Das ist keine gültige Sicherung'); return; }
+    if (!obj || !Array.isArray(obj.meds)) { showToast('In der Sicherung fehlen die Präparate'); return; }
+    askConfirm('Sicherung wiederherstellen?', 'Alle aktuellen Daten auf diesem Gerät werden ersetzt (' + obj.meds.length + ' Präparate in der Sicherung).', 'Ersetzen', true, function () {
+      state = normalize(obj); ui.importText = ''; ui.orderSel = null; ui.orderPacks = {}; save(); render(); showToast('Sicherung wiederhergestellt');
+    });
+  }
+  var dl = null;
+  try { if (window.claude && window.claude.use) window.claude.use('downloads').then(function (d) { dl = d; }, function () { /* nicht verfuegbar */ }); } catch (e) { /* optional */ }
+  function shareFile(name, data, mime, preferShare) {
+    if (dl) {
+      dl.save({ filename: name, data: data }).then(function () { showToast('Gespeichert: ' + name); }, function (err) { if (!err || err.code !== 'declined') showToast('Speichern nicht m\u00f6glich'); });
+      return;
+    }
+    if (preferShare !== false) {
+      try {
+        var file = new File([data], name, { type: mime });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: name }).catch(function () { /* abgebrochen */ }); return; }
+      } catch (e) { /* weiter mit Download */ }
+    }
+    try {
+      var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: mime })); a.download = name;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      showToast('Datei wird geladen: ' + name);
+    } catch (e) { showToast('Datei nicht m\u00f6glich, bitte \u201eText kopieren\u201c nutzen'); }
+  }
+  function copyText(text, okMsg) {
+    function fallback() {
+      var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove(); showToast(ok ? okMsg : 'Kopieren nicht möglich');
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { showToast(okMsg); }, fallback);
+    else fallback();
+  }
+  function resizeImage(file, max, cb) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () {
+      var r = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); cb(c.toDataURL('image/jpeg', 0.78));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); showToast('Das Bild konnte nicht gelesen werden'); };
+    img.src = url;
+  }
+
+  /* ---------- Ereignisse ---------- */
+  document.addEventListener('click', function (ev) {
+    var el = ev.target.closest('[data-act]'); if (!el) return;
+    var act = el.getAttribute('data-act');
+    if (act === 'orderMail') return;
+    if (el.tagName === 'INPUT' && el.type === 'checkbox') return; /* checkbox: change-Ereignis */
+    if (el.disabled) return;
+    if (actions[act]) { if (el.tagName === 'A') ev.preventDefault(); actions[act](el.dataset, ev); }
+  });
+  document.addEventListener('change', function (ev) {
+    var el = ev.target;
+    if (el.matches('input[type=checkbox][data-act="orderToggle"]')) { actions.orderToggle(el.dataset, ev); return; }
+    if (el.id === 'photoInput') {
+      var f = el.files && el.files[0]; el.value = ''; if (!f || !ui.photoTarget) return;
+      var tgt = ui.photoTarget;
+      resizeImage(f, 520, function (url) {
+        if (tgt.draft && ui.modal && ui.modal.draft) { ui.modal.draft.photo = url; renderModal(); }
+        else if (tgt.id) { var m = getMed(tgt.id); if (m) { m.photo = url; save(); render(); } }
+      });
+      return;
+    }
+    if (el.id === 'importFile') {
+      var file = el.files && el.files[0]; if (!file) return;
+      var rd = new FileReader(); rd.onload = function () { ui.importText = String(rd.result); render(); showToast('Datei gelesen. Jetzt „Wiederherstellen“ tippen.'); }; rd.readAsText(file); return;
+    }
+    if (el.hasAttribute('data-draft-check')) { ui.modal.draft[el.getAttribute('data-draft-check')] = el.checked; renderModal(); return; }
+    if (el.hasAttribute('data-draft-dose')) { var v = L.parseNum(el.value); ui.modal.draft.doses[el.getAttribute('data-draft-dose')] = isNaN(v) ? 0 : Math.max(0, Math.min(9.5, L.round2(v))); renderModal(); return; }
+    if (el.hasAttribute('data-set')) {
+      var key = el.getAttribute('data-set'), val = el.value;
+      var numeric = ['defaultDays', 'minPieces', 'urgentDays', 'bundleDays', 'bundlePieces', 'bundleMinCount', 'targetDays'];
+      if (numeric.indexOf(key) >= 0) { var n = L.parseNum(val); if (isNaN(n) || n < 0) { showToast('Bitte eine Zahl eingeben'); render(); return; } val = n; }
+      state.settings[key] = val; ui.orderSel = null; save(); render(); return;
+    }
+    if (el.getAttribute('data-field') === 'runDays') { var d = parseInt(el.value, 10); ui.runDays = isNaN(d) ? null : Math.max(1, Math.min(31, d)); render(); return; }
+    if (el.getAttribute('data-field') === 'orderPacks') { var p = parseInt(el.value, 10); ui.orderPacks[el.getAttribute('data-id')] = isNaN(p) ? 1 : Math.max(1, Math.min(99, p)); render(); return; }
+    if (el.hasAttribute('data-receive')) { ui.modal.n = Math.max(1, Math.min(99, parseInt(el.value, 10) || 1)); renderModal(); }
+  });
+  document.addEventListener('input', function (ev) {
+    var el = ev.target;
+    if (el.hasAttribute('data-draft')) { ui.modal.draft[el.getAttribute('data-draft')] = el.value; return; }
+    if (el.hasAttribute('data-custom')) { ui.customVal = el.value; return; }
+    if (el.hasAttribute('data-import')) { ui.importText = el.value; }
+  });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && ui.modal && ui.modal.type !== 'edit') { ui.modal = null; renderModal(); } });
+
+  render();
+  try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () { /* optional */ }); } catch (e) { /* optional */ }
+})();
+
+</script>
+</body>
+</html>
