@@ -337,6 +337,8 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   function buildOrderText(items, s, dateStr) {
     var lines = [];
     var who = (s.patient || '').trim();
+    var dob = (s.patientDob || '').replace(/[*()]/g, '').trim();
+    if (who && dob) who += ' (*' + dob + ')';
     var intro = (s.mailIntro || '');
     intro = who ? intro.replace('{patient}', who) : intro.replace(/\s+f\u00fcr \{patient\}/g, '').replace(/\{patient\}/g, '');
     lines.push(intro.trim());
@@ -841,7 +843,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     var s = state.settings;
     return '<section class="card stack"><h2>Allgemein und Bestellung</h2><div class="formgrid">' +
       '<label class="field">Name des Patienten<input type="text" data-set="patient" value="' + esc(s.patient) + '"><span class="hint">Erscheint in Kopfzeile, Bestelltext und Medikationsplan.</span></label>' +
-      '<label class="field">Geburtsdatum<input type="text" data-set="patientDob" value="' + esc(s.patientDob) + '" placeholder="TT.MM.JJJJ"><span class="hint">Nur f\u00fcr den Medikationsplan.</span></label>' +
+      '<label class="field">Geburtsdatum<input type="text" data-set="patientDob" value="' + esc(s.patientDob) + '" placeholder="TT.MM.JJJJ"><span class="hint">Erscheint im Medikationsplan und im Bestelltext, dort als (*TT.MM.JJJJ) hinter dem Namen.</span></label>' +
       '<label class="field">Plan erstellt von (optional)<input type="text" data-set="planIssuer" value="' + esc(s.planIssuer) + '"><span class="hint">Erscheint im Kopf des Medikationsplans.</span></label>' +
       '<label class="field">Empfänger der Bestellung (E-Mail)<input type="email" data-set="mailTo" value="' + esc(s.mailTo) + '" autocomplete="off"></label>' +
       '<label class="field">Betreff<input type="text" data-set="mailSubject" value="' + esc(s.mailSubject) + '"><span class="hint">Mit {patient} wird der Name des Patienten eingesetzt.</span></label></div>' +
