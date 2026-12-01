@@ -795,7 +795,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   }
   function viewFillCard() {
     var run = state.run, med = getMed(run.queue[run.idx]);
-    var days = run.days, need = reqPieces(med, days), res = run.results[med.id], daily = L.dailyDose(med);
+    var days = run.days, need = reqPieces(med, days), pl = fillPlan(med, run), res = run.results[med.id], daily = L.dailyDose(med);
     var prog = run.queue.map(function (id, i) {
       var r = run.results[id], cls = i === run.idx ? 'current' : (r ? r.status : '');
       var m = getMed(id);
@@ -808,7 +808,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     var t = L.totalStock(med), stockLine;
     if (med.track === false) stockLine = '';
     else if (t === null) stockLine = '<p class="sub">Bestand nicht erfasst. Die Buchung wird nur protokolliert.</p>';
-    else stockLine = '<p class="sub num">Bestand vorher: ' + fmt(t) + ' Stück' + (t < need ? ' – <b style="color:var(--bad)">reicht nicht für ' + fmt(need) + '</b>' : '') + '</p>';
+    else stockLine = '<p class="sub num">Bestand vorher: ' + fmt(t) + ' Stück' + (t < need - 1e-9 ? ' – <b style="color:var(--bad)">reicht nicht für ' + fmt(need) + ', es fehlen ' + fmt(L.round2(need - t)) + '</b>. Vorgegeben ist der vorhandene Bestand.' : '') + '</p>';
     var photo = med.photo
       ? '<div class="photo"><img alt="Foto ' + esc(med.name) + '" src="' + med.photo + '"></div><button class="btn quiet sm" data-act="photoPickMed" data-id="' + med.id + '">Foto ändern</button>'
       : '<div class="photo"><div><div style="font-size:2.2rem;line-height:1.5" aria-hidden="true">◯</div><p>Noch kein Foto</p><p style="margin-top:10px"><button class="btn" data-act="photoPickMed" data-id="' + med.id + '">Foto aufnehmen</button></p></div></div>';
@@ -824,7 +824,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       '<div><div class="pillname">' + esc(med.name) + '</div><div class="muted">' + esc(med.strength) + (med.effect ? ' · ' + esc(med.effect) : '') + '</div>' + (med.note ? '<div class="sub">' + esc(med.note) + '</div>' : '') + '</div>' +
       '<div class="slots">' + slots + '</div>' +
       '<div><div class="need">' + L.pieceLabel(need) + '</div><div class="sub num">' + days + ' Tage × ' + fmt(daily) + ' pro Tag</div></div>' + stockLine + status +
-      '<button class="btn primary big" data-act="runConfirm">✓ ' + L.pieceLabel(need) + ' verarbeitet</button>' +
+      (pl.pieces > 0 ? '<button class="btn primary big" data-act="runConfirm">✓ ' + L.pieceLabel(pl.pieces) + ' verarbeitet' + (pl.missing > 0 ? ' (vorhandener Bestand)' : '') + '</button>' : '<button class="btn primary big" disabled>Kein Bestand vorhanden</button>') +
       '<button class="btn big" style="min-height:60px;font-size:1.1rem" data-act="runCustomToggle" aria-expanded="' + (ui.custom ? 'true' : 'false') + '">Andere Stückzahl</button>' + custom +
       '<div class="row"><button class="btn" data-act="runBack"' + (run.idx === 0 ? ' disabled' : '') + '>← Zurück</button><button class="btn grow" data-act="runSkip">Weiter (überspringen) →</button></div>' +
       '</div></div></section>';
@@ -1115,18 +1115,25 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     e.reverted = true;
     if (state.run) for (var k in state.run.results) { if (state.run.results[k].logId === e.id) delete state.run.results[k]; }
   }
-  function bookFill(pieces) {
-    var run = state.run, med = getMed(run.queue[run.idx]);
-    var half = Math.abs(pieces - Math.round(pieces)) > 1e-9;
-    if (half && med.track !== false && med.stock) { ui.modal = { type: 'half', pieces: pieces, medName: med.name }; renderModal(); return; }
-    bookFillFinal(pieces, pieces);
+  /* Vorgabe fuer die Buchung: bei zu kleinem Bestand wird der vorhandene Bestand vorgegeben, der Rest gilt als Fehlmenge. */
+  function fillPlan(med, run) {
+    var need = reqPieces(med, run.days), t = (med.track !== false) ? L.totalStock(med) : null;
+    if (t !== null && t < need - 1e-9) return { need: need, pieces: L.round2(t), missing: L.round2(need - t) };
+    return { need: need, pieces: need, missing: 0 };
   }
-  function bookFillFinal(pieces, deductPieces) {
+  function bookFill(pieces, missing) {
+    var run = state.run, med = getMed(run.queue[run.idx]);
+    var half = Math.abs(pieces - Math.round(pieces)) > 1e-9, t = L.totalStock(med);
+    if (half && med.track !== false && t !== null && t >= Math.ceil(pieces - 1e-9) - 1e-9) { ui.modal = { type: 'half', pieces: pieces, missing: missing || 0, medName: med.name }; renderModal(); return; }
+    bookFillFinal(pieces, pieces, missing || 0);
+  }
+  function bookFillFinal(pieces, deductPieces, missing) {
     var run = state.run, med = getMed(run.queue[run.idx]);
     var prev = run.results[med.id];
     if (prev && prev.logId) { var pe = state.log.filter(function (x) { return x.id === prev.logId; })[0]; if (pe) revertEntry(pe); }
     var applied = 0, shortfall = 0;
     if (med.track !== false && med.stock) { var r = L.deduct(med.stock, med.packSize, deductPieces); med.stock = r.stock; applied = r.applied; shortfall = r.shortfall; }
+    shortfall = L.round2(shortfall + (missing || 0));
     var e = logPush({ type: 'fill', medId: med.id, medName: med.name, pieces: pieces, deducted: deductPieces, applied: applied, shortfall: shortfall, days: run.days, runId: run.id });
     run.results[med.id] = { status: 'done', pieces: pieces, deducted: deductPieces, logId: e.id, shortfall: shortfall };
     ui.orderSel = null; ui.orderPacks = {};
@@ -1149,21 +1156,25 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       state.run = { id: uid(), startedAt: Date.now(), days: days, queue: buildQueue(), idx: 0, results: {}, finished: false };
       resetCard(); save(); render(); window.scrollTo(0, 0);
     },
-    runConfirm: function () { var run = state.run, med = getMed(run.queue[run.idx]); bookFill(reqPieces(med, run.days)); },
+    runConfirm: function () {
+      var run = state.run, med = getMed(run.queue[run.idx]), pl = fillPlan(med, run);
+      if (pl.pieces <= 0) { showToast('Kein Bestand vorhanden. Bitte überspringen oder eine andere Stückzahl eingeben.'); return; }
+      bookFill(pl.pieces, pl.missing);
+    },
     runCustomToggle: function () {
       ui.custom = !ui.custom;
-      if (ui.custom) { var run = state.run, med = getMed(run.queue[run.idx]); ui.customVal = String(reqPieces(med, run.days)).replace('.', ','); }
+      if (ui.custom) { var run = state.run, med = getMed(run.queue[run.idx]); ui.customVal = String(fillPlan(med, run).pieces).replace('.', ','); }
       render();
     },
     customStep: function (d) { var cur = L.parseNum(document.getElementById('customVal').value); if (isNaN(cur)) cur = 0; ui.customVal = String(Math.max(0, L.round2(cur + 0.5 * parseInt(d.d, 10)))).replace('.', ','); render(); },
     halfChoose: function (d) {
       var md = ui.modal; if (!md || md.type !== 'half') return;
-      ui.modal = null; renderModal(); bookFillFinal(md.pieces, Number(d.v));
+      ui.modal = null; renderModal(); bookFillFinal(md.pieces, Number(d.v), md.missing || 0);
     },
     runCustomConfirm: function () {
       var v = L.parseNum(ui.customVal);
       if (isNaN(v) || v <= 0) { showToast('Bitte eine Stückzahl größer als 0 eingeben'); return; }
-      bookFill(L.round2(v));
+      bookFill(L.round2(v), 0);
     },
     runSkip: function () {
       var run = state.run, med = getMed(run.queue[run.idx]), prev = run.results[med.id];
