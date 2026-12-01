@@ -205,6 +205,18 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   #printSheet { display: block; }
   #printSheet .plan-doc { min-width: 0; padding: 0; }
 }
+.order-doc { color: #000; background: #fff; font: 12pt/1.45 Helvetica, Arial, sans-serif; }
+.od-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 14mm; min-height: 28mm; }
+.od-addr { font-size: 12pt; line-height: 1.5; }
+.od-date { white-space: nowrap; text-align: right; }
+.od-subject { font-weight: 700; font-size: 13pt; margin-bottom: 8mm; }
+.od-text { white-space: pre-line; margin: 0 0 6mm; }
+.od-outro { margin-top: 8mm; }
+.od-table { width: 100%; border-collapse: collapse; margin: 0 0 4mm; font-size: 11.5pt; }
+.od-table th, .od-table td { border: 1px solid #000; padding: 6px 8px; text-align: left; vertical-align: top; }
+.od-table th { background: #e8e8e8; }
+.od-table .c { text-align: center; }
+.od-table tr { break-inside: avoid; }
 
 </style>
 </head>
@@ -334,14 +346,24 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   }
 
   /* Text der Bestellliste. items: [{name, strength, packs, packSize}] */
-  function buildOrderText(items, s, dateStr) {
-    var lines = [];
+  function orderIntro(s) {
     var who = (s.patient || '').trim();
     var dob = (s.patientDob || '').replace(/[*()]/g, '').trim();
     if (who && dob) who += ' (*' + dob + ')';
     var intro = (s.mailIntro || '');
     intro = who ? intro.replace('{patient}', who) : intro.replace(/\s+f\u00fcr \{patient\}/g, '').replace(/\{patient\}/g, '');
-    lines.push(intro.trim());
+    return intro.trim();
+  }
+
+  /* Adresszeilen des Empfaengers: Praxisname, Strasse, PLZ Ort (leere Zeilen entfallen) */
+  function addressLines(s) {
+    var city = [(s.mailZip || '').trim(), (s.mailCity || '').trim()].filter(Boolean).join(' ');
+    return [(s.mailPractice || '').trim(), (s.mailStreet || '').trim(), city].filter(Boolean);
+  }
+
+  function buildOrderText(items, s, dateStr) {
+    var lines = [];
+    lines.push(orderIntro(s));
     lines.push('');
     items.forEach(function (it, i) {
       var pack = Number(it.packSize) > 0 ? ' à ' + fmtQty(it.packSize) + ' Stück' : '';
@@ -364,7 +386,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     round2: round2, dailyDose: dailyDose, isTracked: isTracked, totalStock: totalStock,
     deduct: deduct, restore: restore, addPacks: addPacks, status: status,
     suggestedPacks: suggestedPacks, orderPlan: orderPlan, fmtQty: fmtQty, pieceLabel: pieceLabel,
-    parseNum: parseNum, buildOrderText: buildOrderText, buildSubject: buildSubject
+    parseNum: parseNum, orderIntro: orderIntro, addressLines: addressLines, buildOrderText: buildOrderText, buildSubject: buildSubject
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MediLogic = api;
@@ -542,7 +564,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   var SLOTS = [['morgens', 'Morgens'], ['mittags', 'Mittags'], ['abends', 'Abends'], ['nacht', 'Zur Nacht']];
 
   var DEFAULT_SETTINGS = {
-    patient: '', patientDob: '', planIssuer: '', mailTo: '', mailSubject: 'Nachbestellung Medikamente',
+    patient: '', patientDob: '', planIssuer: '', mailTo: '', mailPractice: '', mailStreet: '', mailZip: '', mailCity: '', mailSubject: 'Nachbestellung Medikamente',
     mailIntro: 'Guten Tag,\n\nbitte stellen Sie für {patient} Rezepte bzw. Medikamente für folgende Präparate bereit:',
     mailOutro: 'Vielen Dank und freundliche Grüße',
     defaultDays: 11, mode: 'days', minPieces: 7, urgentDays: 14, bundleDays: 30, bundlePieces: 30, bundleMinCount: 3, targetDays: 90
@@ -793,6 +815,33 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       '<div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub num">' + info + '</div></div><div>' + chip(st.level) + '</div>' +
       '<div class="row" style="gap:8px">' + stepper('orderPacks', 'data-id="' + m.id + '"', '<input type="text" inputmode="numeric" aria-label="Packungen" data-field="orderPacks" data-id="' + m.id + '" value="' + packsFor(m) + '">', true) + '<span class="sub">Pack.' + pk + '</span></div></div>';
   }
+  function addressFields(hint) {
+    var s = state.settings;
+    return '<label class="field">Praxisname<input type="text" data-set="mailPractice" value="' + esc(s.mailPractice) + '" autocomplete="off"></label>' +
+      '<label class="field">Straße und Hausnummer<input type="text" data-set="mailStreet" value="' + esc(s.mailStreet) + '" autocomplete="street-address"></label>' +
+      '<label class="field">PLZ<input type="text" inputmode="numeric" data-set="mailZip" value="' + esc(s.mailZip) + '" autocomplete="postal-code"></label>' +
+      '<label class="field">Ort<input type="text" data-set="mailCity" value="' + esc(s.mailCity) + '" autocomplete="address-level2">' + (hint ? '<span class="hint">' + hint + '</span>' : '') + '</label>';
+  }
+  function orderDocHtml(items) {
+    var s = state.settings, addr = L.addressLines(s);
+    var rows = items.map(function (it, i) {
+      return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(it.name) + '</td><td>' + esc(it.strength) + '</td><td class="c">' + it.packs + '</td><td>' + (Number(it.packSize) > 0 ? '\u00e0 ' + esc(L.fmtQty(it.packSize)) + ' St\u00fcck' : '') + '</td></tr>';
+    }).join('');
+    var outro = (s.mailOutro || '').trim();
+    return '<div class="order-doc"><div class="od-head"><div class="od-addr">' + (addr.length ? addr.map(function (l, i) { return i === 0 ? '<b>' + esc(l) + '</b>' : esc(l); }).join('<br>') : '') + '</div>' +
+      '<div class="od-date">Datum: ' + esc(today()) + '</div></div>' +
+      '<div class="od-subject">' + esc(L.buildSubject(s)) + '</div>' +
+      '<p class="od-text">' + esc(L.orderIntro(s)) + '</p>' +
+      '<table class="od-table"><thead><tr><th class="c">Nr.</th><th>Pr\u00e4parat</th><th>St\u00e4rke</th><th class="c">Packungen</th><th>Packungsgr\u00f6\u00dfe</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
+  }
+  function printSheet(html, pageCss) {
+    var st = document.getElementById('pageStyle');
+    if (!st) { st = document.createElement('style'); st.id = 'pageStyle'; document.head.appendChild(st); }
+    st.textContent = '@media print { @page { ' + pageCss + ' } }';
+    document.getElementById('printSheet').innerHTML = html;
+    try { window.print(); } catch (e) { showToast('Drucken ist hier nicht m\u00f6glich.'); }
+  }
   function viewOrder() {
     var plan = orderItems(), s = state.settings;
     var items = selectedOrder();
@@ -812,9 +861,10 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     var out = intro + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst');
     out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste (' + items.length + ')</h2><span class="sub">Menge je Präparat deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
       '<div class="formgrid"><label class="field">Empfänger<input type="email" id="mailTo" data-set="mailTo" value="' + esc(s.mailTo) + '" placeholder="praxis@beispiel.de" autocomplete="off"></label><label class="field">Betreff<input type="text" data-set="mailSubject" value="' + esc(s.mailSubject) + '"></label></div>' +
+      '<div class="formgrid">' + addressFields('Die Adresse erscheint im Kopf des Ausdrucks, nicht in der Mail.') + '</div>' +
       '<label class="field">Text<textarea readonly id="orderText" rows="' + Math.min(18, items.length + 8) + '">' + esc(text) + '</textarea><span class="hint">Einleitung und Gruß lassen sich unter Einstellungen ändern.</span></label>' +
-      '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button></div>' +
-      '<p class="sub">Die Mail wird nicht automatisch gesendet. Du prüfst sie im Mailprogramm und sendest sie selbst. Eingang der Lieferung unter „Bestand“ mit „+ Eingang“ buchen.</p></section>';
+      '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button><button class="btn"' + dis + ' data-act="orderPrint">Drucken</button></div>' +
+      '<p class="sub">Alternativ zur Mail: „Drucken“ erstellt ein Blatt mit der Empfängeradresse im Kopf (AirPrint). Die Mail wird nicht automatisch gesendet. Du prüfst sie im Mailprogramm und sendest sie selbst. Eingang der Lieferung unter „Bestand“ mit „+ Eingang“ buchen.</p></section>';
     return out;
   }
 
@@ -846,6 +896,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       '<label class="field">Geburtsdatum<input type="text" data-set="patientDob" value="' + esc(s.patientDob) + '" placeholder="TT.MM.JJJJ"><span class="hint">Erscheint im Medikationsplan und im Bestelltext, dort als (*TT.MM.JJJJ) hinter dem Namen.</span></label>' +
       '<label class="field">Plan erstellt von (optional)<input type="text" data-set="planIssuer" value="' + esc(s.planIssuer) + '"><span class="hint">Erscheint im Kopf des Medikationsplans.</span></label>' +
       '<label class="field">Empfänger der Bestellung (E-Mail)<input type="email" data-set="mailTo" value="' + esc(s.mailTo) + '" autocomplete="off"></label>' +
+      addressFields('Adresse des Empfängers. Erscheint im Kopf der gedruckten Bestellung.') +
       '<label class="field">Betreff<input type="text" data-set="mailSubject" value="' + esc(s.mailSubject) + '"><span class="hint">Mit {patient} wird der Name des Patienten eingesetzt.</span></label></div>' +
       '<label class="field">Einleitung<textarea data-set="mailIntro" rows="3" style="font-family:inherit">' + esc(s.mailIntro) + '</textarea></label>' +
       '<label class="field">Grußzeile<textarea data-set="mailOutro" rows="2" style="font-family:inherit">' + esc(s.mailOutro) + '</textarea></label></section>' +
@@ -1118,6 +1169,8 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     },
     orderCopy: function () { var items = selectedOrder(); if (items.length) copyText(L.buildOrderText(items, state.settings, today()), 'Bestellliste kopiert'); },
 
+    orderPrint: function () { var items = selectedOrder(); if (items.length) printSheet(orderDocHtml(items), 'size: A4 portrait; margin: 18mm;'); },
+
     logUndo: function (d) {
       var e = state.log.filter(function (x) { return x.id === d.id; })[0]; if (!e) return;
       askConfirm('Buchung zurücknehmen?', 'Der Bestand von ' + e.medName + ' wird entsprechend korrigiert.', 'Zurücknehmen', false, function () { revertEntry(e); ui.orderSel = null; save(); render(); showToast('Zurückgenommen'); });
@@ -1126,8 +1179,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
     pdfShare: function () { shareFile(pdfName(), window.MediPdf.build(planModel()), 'application/pdf', true); },
     pdfSave: function () { shareFile(pdfName(), window.MediPdf.build(planModel()), 'application/pdf', false); },
     planPrint: function () {
-      var sh = document.getElementById('printSheet'); sh.innerHTML = planHtml(planModel());
-      try { window.print(); } catch (e) { showToast('Drucken ist hier nicht m\u00f6glich. Bitte PDF speichern.'); }
+      printSheet(planHtml(planModel()), 'size: A4 landscape; margin: 10mm;');
     },
     exportShare: function () { shareFile('Medikationsplaner_Sicherung_' + isoDay() + '.json', exportJson(), 'application/json'); markExport(); },
     exportCopy: function () { copyText(exportJson(), 'Sicherung kopiert'); markExport(); },
@@ -1235,7 +1287,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
       var key = el.getAttribute('data-set'), val = el.value;
       var numeric = ['defaultDays', 'minPieces', 'urgentDays', 'bundleDays', 'bundlePieces', 'bundleMinCount', 'targetDays'];
       if (numeric.indexOf(key) >= 0) { var n = L.parseNum(val); if (isNaN(n) || n < 0) { showToast('Bitte eine Zahl eingeben'); render(); return; } val = n; }
-      state.settings[key] = val; ui.orderSel = null; save(); render(); return;
+      state.settings[key] = val; if (numeric.indexOf(key) >= 0 || key === 'mode') ui.orderSel = null; save(); render(); return;
     }
     if (el.getAttribute('data-field') === 'runDays') { var d = parseInt(el.value, 10); ui.runDays = isNaN(d) ? null : Math.max(1, Math.min(31, d)); render(); return; }
     if (el.getAttribute('data-field') === 'orderPacks') { var p = parseInt(el.value, 10); ui.orderPacks[el.getAttribute('data-id')] = isNaN(p) ? 1 : Math.max(1, Math.min(99, p)); render(); return; }
