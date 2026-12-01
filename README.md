@@ -17,3 +17,12 @@ Reine Web-App ohne Server. Alle Daten bleiben im Browser des iPads. Dieses Paket
 - Die Startplan-Datei enthaelt Medikamentendaten: nicht in das Repository hochladen.
 - Regelmaessig unter **Einstellungen > Sicherung** eine Sicherung als Datei speichern (z. B. in iCloud Drive).
 - Aktualisierung: geaenderte Dateien im Repository ersetzen. Die App laedt die neue Version beim naechsten Start mit Netz.
+
+## Automatische Sicherung (verschluesselt, privates Daten-Repository)
+Die App kann den Stand nach jeder Aenderung verschluesselt in ein **eigenes privates Repository** schreiben und beim Start automatisch laden.
+1. Privates Repository nur fuer die Daten anlegen (nicht dieses App-Repository), z. B. `mediplan-data`.
+2. Auf github.com ein **Fine-grained personal access token** erzeugen: *Only select repositories* = nur das Daten-Repository, *Repository permissions > Contents* = **Read and write**, Ablaufdatum waehlen.
+3. In der App: **Einstellungen > Sicherung > Automatische Sicherung**: Repository (`besitzer/name`), Token und eine Passphrase (mind. 10 Zeichen) eintragen, **Speichern und verbinden**.
+4. Token und Passphrase zusaetzlich im Passwortmanager notieren. Ohne die Passphrase sind die Daten auf GitHub nicht lesbar.
+
+Technik: AES-GCM 256, Schluessel per PBKDF2 aus der Passphrase. Im Daten-Repository liegen nur `data.enc.json` und `photos.enc.json`. Token und Passphrase bleiben im Speicher des Geraets und sind nicht Teil der Sicherung. Weichen Geraet und GitHub beide vom zuletzt abgeglichenen Stand ab, ueberschreibt die App nichts, sondern fragt.
