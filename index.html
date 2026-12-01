@@ -470,6 +470,22 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       return ctx.measureText(t).width * 1.03;
     };
   }
+  function wrapText(measure, t, w, size, bold) {
+    var words = String(t || '').split(/\s+/).filter(Boolean), lines = [], line = '';
+    words.forEach(function (wd) {
+      var cand = line ? line + ' ' + wd : wd;
+      if (measure(cand, size, bold) <= w) { line = cand; return; }
+      if (line) lines.push(line);
+      while (measure(wd, size, bold) > w && wd.length > 1) {
+        var k = wd.length - 1;
+        while (k > 1 && measure(wd.slice(0, k), size, bold) > w) k--;
+        lines.push(wd.slice(0, k)); wd = wd.slice(k);
+      }
+      line = wd;
+    });
+    if (line) lines.push(line);
+    return lines.length ? lines : [''];
+  }
   function f2(n) { return (Math.round(n * 100) / 100).toString(); }
 
   function build(model, measure) {
@@ -483,22 +499,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       if (fill) page.ops.push(fill + ' g ' + f2(x) + ' ' + f2(PH - top - h) + ' ' + f2(w) + ' ' + f2(h) + ' re f 0 g');
       page.ops.push('0.6 w ' + f2(x) + ' ' + f2(PH - top - h) + ' ' + f2(w) + ' ' + f2(h) + ' re S');
     }
-    function wrap(t, w, size, bold) {
-      var words = String(t || '').split(/\s+/).filter(Boolean), lines = [], line = '';
-      words.forEach(function (wd) {
-        var cand = line ? line + ' ' + wd : wd;
-        if (measure(cand, size, bold) <= w) { line = cand; return; }
-        if (line) lines.push(line);
-        while (measure(wd, size, bold) > w && wd.length > 1) {
-          var k = wd.length - 1;
-          while (k > 1 && measure(wd.slice(0, k), size, bold) > w) k--;
-          lines.push(wd.slice(0, k)); wd = wd.slice(k);
-        }
-        line = wd;
-      });
-      if (line) lines.push(line);
-      return lines.length ? lines : [''];
-    }
+    function wrap(t, w, size, bold) { return wrapText(measure, t, w, size, bold); }
     function title() {
       var h = 76;
       box(M, y, TW, h);
@@ -569,10 +570,73 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       var pn = 'Seite ' + (i + 1) + ' von ' + pages.length;
       text(M + TW - measure(pn, 7, false), PH - 22, pn, 7, false, '0.4');
     });
-    return assemble(pages);
+    return assemble(pages, PW, PH, 'Medikationsplan');
   }
 
-  function assemble(pages) {
+  /* Bestellung: A4 hoch, Adresskopf, Datum, Betreff, Text, Tabelle, Schlusstext */
+  function buildOrder(model, measure) {
+    measure = measure || defaultMeasure();
+    var W = 595, H = 842, MX = 56, MT = 56, CW = W - 2 * MX, BOT = H - 56;
+    var OCOLS = [['Nr.', 36, 1], ['Präparat', 190, 0], ['Stärke', 90, 0], ['Packungen', 70, 1], ['Packungsgröße', CW - 36 - 190 - 90 - 70, 0]];
+    var pages = [], page, y, PADO = 5, FSO = 11, LHO = 14;
+    function text(x, base, str, size, bold) {
+      if (!str) return;
+      page.ops.push('BT /' + (bold ? 'F2' : 'F1') + ' ' + size + ' Tf ' + f2(x) + ' ' + f2(H - base) + ' Td (' + enc(str) + ') Tj ET');
+    }
+    function box(x, top, w, h, fill) {
+      if (fill) page.ops.push(fill + ' g ' + f2(x) + ' ' + f2(H - top - h) + ' ' + f2(w) + ' ' + f2(h) + ' re f 0 g');
+      page.ops.push('0.6 w ' + f2(x) + ' ' + f2(H - top - h) + ' ' + f2(w) + ' ' + f2(h) + ' re S');
+    }
+    function para(str, size, bold) {
+      String(str || '').split('\n').forEach(function (ln) {
+        if (!ln.trim()) { y += LHO * 0.6; return; }
+        wrapText(measure, ln, CW, size, bold).forEach(function (l) {
+          if (y + LHO > BOT) newPage();
+          text(MX, y + size, l, size, bold); y += LHO;
+        });
+      });
+    }
+    function thead() {
+      var x = MX, h = 24;
+      OCOLS.forEach(function (c) {
+        box(x, y, c[1], h, '0.9');
+        var tw = measure(c[0], FSO, true);
+        text(c[2] ? x + (c[1] - tw) / 2 : x + PADO, y + 16, c[0], FSO, true);
+        x += c[1];
+      });
+      y += h;
+    }
+    function newPage() { page = { ops: [] }; pages.push(page); y = MT; }
+    newPage();
+    var addr = model.addr || [], dateStr = 'Datum: ' + (model.date || '');
+    var ay = y;
+    addr.forEach(function (l, i) { text(MX, ay + 12 + i * 17, l, 12, i === 0); });
+    text(MX + CW - measure(dateStr, 11, false), ay + 12, dateStr, 11, false);
+    y += Math.max(80, addr.length * 17 + 20) + 24;
+    para(model.subject, 13, true); y += 8;
+    para(model.intro, 11, false); y += 8;
+    thead();
+    (model.items || []).forEach(function (it, i) {
+      var cells = [[String(i + 1)], wrapText(measure, it.name, OCOLS[1][1] - 2 * PADO, FSO, false), wrapText(measure, it.strength, OCOLS[2][1] - 2 * PADO, FSO, false), [String(it.packs)], wrapText(measure, it.packSize, OCOLS[4][1] - 2 * PADO, FSO, false)];
+      var n = 1; cells.forEach(function (c) { if (c.length > n) n = c.length; });
+      var rh = n * LHO + 2 * PADO;
+      if (y + rh > BOT) { newPage(); thead(); }
+      var x = MX;
+      OCOLS.forEach(function (c, k) {
+        box(x, y, c[1], rh);
+        cells[k].forEach(function (ln, j) {
+          var tw = measure(ln, FSO, false);
+          text(c[2] ? x + (c[1] - tw) / 2 : x + PADO, y + PADO + 10 + j * LHO, ln, FSO, false);
+        });
+        x += c[1];
+      });
+      y += rh;
+    });
+    if ((model.outro || '').trim()) { y += 18; para(model.outro, 11, false); }
+    return assemble(pages, W, H, 'Bestellung');
+  }
+
+  function assemble(pages, pw, ph, title) {
     var objs = [], n = pages.length, kids = [];
     objs[1] = '<< /Type /Catalog /Pages 2 0 R >>';
     objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
@@ -580,12 +644,12 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     for (var i = 0; i < n; i++) {
       var po = 5 + 2 * i, co = 6 + 2 * i, stream = pages[i].ops.join('\n');
       kids.push(po + ' 0 R');
-      objs[po] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' + co + ' 0 R >>';
+      objs[po] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pw + ' ' + ph + '] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' + co + ' 0 R >>';
       objs[co] = '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream';
     }
     objs[2] = '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>';
     var info = 5 + 2 * n;
-    objs[info] = '<< /Title (Medikationsplan) /Producer (Medikationsplaner) >>';
+    objs[info] = '<< /Title (' + enc(title) + ') /Producer (Medikationsplaner) >>';
     var out = '%PDF-1.4\n', offs = [];
     for (var k = 1; k <= info; k++) { offs[k] = out.length; out += k + ' 0 obj\n' + objs[k] + '\nendobj\n'; }
     var xref = out.length;
@@ -597,7 +661,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     return bytes;
   }
 
-  var api = { build: build };
+  var api = { build: build, buildOrder: buildOrder };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MediPdf = api;
 })(typeof window !== 'undefined' ? window : this);
 
@@ -1185,6 +1249,20 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<table class="od-table"><thead><tr><th class="c">Nr.</th><th>Pr\u00e4parat</th><th>St\u00e4rke</th><th class="c">Packungen</th><th>Packungsgr\u00f6\u00dfe</th></tr></thead><tbody>' + rows + '</tbody></table>' +
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
+  /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
+  var STANDALONE = (function () {
+    try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
+  })();
+  function printLabel() { return STANDALONE ? 'Drucken (PDF)' : 'Drucken'; }
+  function orderPdfModel(items) {
+    var s = state.settings;
+    return { addr: L.addressLines(s), date: today(), subject: L.buildSubject(s), intro: L.orderIntro(s), outro: (s.mailOutro || '').trim(),
+      items: items.map(function (it) { return { name: it.name, strength: it.strength, packs: it.packs, packSize: Number(it.packSize) > 0 ? '\u00e0 ' + L.fmtQty(it.packSize) + ' St\u00fcck' : '' }; }) };
+  }
+  function printViaPdf(name, bytes) {
+    showToast('Im Teilen-Men\u00fc \u201eDrucken\u201c w\u00e4hlen');
+    shareFile(name, bytes, 'application/pdf', true);
+  }
   function printSheet(html, pageCss) {
     var st = document.getElementById('pageStyle');
     if (!st) { st = document.createElement('style'); st.id = 'pageStyle'; document.head.appendChild(st); }
@@ -1213,7 +1291,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<div class="formgrid"><label class="field">Empfänger<input type="email" id="mailTo" data-set="mailTo" value="' + esc(s.mailTo) + '" placeholder="praxis@beispiel.de" autocomplete="off"></label><label class="field">Betreff<input type="text" data-set="mailSubject" value="' + esc(s.mailSubject) + '"></label></div>' +
       '<div class="formgrid">' + addressFields('Die Adresse erscheint im Kopf des Ausdrucks, nicht in der Mail.') + '</div>' +
       '<label class="field">Text<textarea readonly id="orderText" rows="' + Math.min(18, items.length + 8) + '">' + esc(text) + '</textarea><span class="hint">Einleitung und Gruß lassen sich unter Einstellungen ändern.</span></label>' +
-      '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button><button class="btn"' + dis + ' data-act="orderPrint">Drucken</button></div>' +
+      '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button><button class="btn"' + dis + ' data-act="orderPrint">' + printLabel() + '</button></div>' +
       '<p class="sub">Alternativ zur Mail: „Drucken“ erstellt ein Blatt mit der Empfängeradresse im Kopf (AirPrint). Die Mail wird nicht automatisch gesendet. Du prüfst sie im Mailprogramm und sendest sie selbst. Eingang der Lieferung unter „Bestand“ mit „+ Eingang“ buchen.</p></section>';
     return out;
   }
@@ -1311,8 +1389,8 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var mail = 'mailto:' + encodeURIComponent(s.mailTo || '').replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
     var sandbox = typeof window.claude !== 'undefined';
     return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Medikationsplan</h2><span class="sub">' + m.rows.length + ' Positionen, aktueller Stand</span></div>' +
-      '<div class="row"><button class="btn primary" data-act="pdfShare">PDF teilen / per Mail senden</button><button class="btn" data-act="pdfSave">PDF speichern</button><button class="btn" data-act="planPrint">Drucken</button><a class="btn quiet" href="' + mail + '" data-act="orderMail">Mail-Entwurf ohne Anhang</a></div>' +
-      '<p class="sub">Auf dem iPad öffnet „PDF teilen“ das Teilen-Menü. Dort „Mail“ wählen, dann hängt das PDF als Anhang in der neuen Mail. „Drucken“ nutzt AirPrint.' + (sandbox ? ' In dieser Vorschau ist der Direktdruck gesperrt: PDF speichern und aus der Dateien-App drucken.' : '') + ' Wirkstoff, Handelsname, Form und Hinweise pflegst Du beim jeweiligen Präparat unter „Medikamente“.</p>' +
+      '<div class="row"><button class="btn primary" data-act="pdfShare">PDF teilen / per Mail senden</button><button class="btn" data-act="pdfSave">PDF speichern</button><button class="btn" data-act="planPrint">' + printLabel() + '</button><a class="btn quiet" href="' + mail + '" data-act="orderMail">Mail-Entwurf ohne Anhang</a></div>' +
+      '<p class="sub">Auf dem iPad öffnet „PDF teilen“ das Teilen-Menü. Dort „Mail“ wählen, dann hängt das PDF als Anhang in der neuen Mail. „Drucken“ nutzt AirPrint' + (STANDALONE ? ' über das Teilen-Menü (Eintrag „Drucken“)' : '') + '.' + (sandbox ? ' In dieser Vorschau ist der Direktdruck gesperrt: PDF speichern und aus der Dateien-App drucken.' : '') + ' Wirkstoff, Handelsname, Form und Hinweise pflegst Du beim jeweiligen Präparat unter „Medikamente“.</p>' +
       '<div class="paper-wrap">' + planHtml(m) + '</div></section>';
   }
 
@@ -1549,7 +1627,11 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     },
     orderCopy: function () { var items = selectedOrder(); if (items.length) copyText(L.buildOrderText(items, state.settings, today()), 'Bestellliste kopiert'); },
 
-    orderPrint: function () { var items = selectedOrder(); if (items.length) printSheet(orderDocHtml(items), 'size: A4 portrait; margin: 18mm;'); },
+    orderPrint: function () {
+      var items = selectedOrder(); if (!items.length) return;
+      if (STANDALONE) { printViaPdf('Bestellung_' + isoDay() + '.pdf', window.MediPdf.buildOrder(orderPdfModel(items))); return; }
+      printSheet(orderDocHtml(items), 'size: A4 portrait; margin: 18mm;');
+    },
 
     logUndo: function (d) {
       var e = state.log.filter(function (x) { return x.id === d.id; })[0]; if (!e) return;
@@ -1559,6 +1641,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     pdfShare: function () { shareFile(pdfName(), window.MediPdf.build(planModel()), 'application/pdf', true); },
     pdfSave: function () { shareFile(pdfName(), window.MediPdf.build(planModel()), 'application/pdf', false); },
     planPrint: function () {
+      if (STANDALONE) { printViaPdf(pdfName(), window.MediPdf.build(planModel())); return; }
       printSheet(planHtml(planModel()), 'size: A4 landscape; margin: 10mm;');
     },
     syncConnect: function () {
