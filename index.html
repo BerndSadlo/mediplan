@@ -119,8 +119,9 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px 16px 48px; display: flex
 .tr.head { border-top: 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; padding-top: 0; }
 .tr.urgent { border-left-color: var(--bad); }
 .tr.bundle { border-left-color: var(--warn); }
-.tr.stock { grid-template-columns: minmax(180px, 2.2fr) 88px 1.3fr 1fr 130px auto; }
-.tr.plan { grid-template-columns: minmax(180px, 2.4fr) repeat(4, 56px) 1.3fr auto; }
+.tr.stock { grid-template-columns: minmax(150px, 2.2fr) 88px minmax(0, 1.3fr) minmax(0, 1fr) 130px 116px; }
+.tr.plan { grid-template-columns: minmax(150px, 2.4fr) repeat(4, 62px) minmax(0, 1.3fr) 200px; }
+.tr.plan.head .slotcell { font-size: .7rem; letter-spacing: .02em; }
 .name { font-weight: 700; }
 .sub { color: var(--muted); font-size: .875rem; }
 .slotcell { text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -618,7 +619,7 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
   /* ---------- Kopf ---------- */
   function urgentCount() { return state.meds.filter(function (m) { return L.status(m, state.settings).level === 'urgent'; }).length; }
   function header() {
-    var tabs = [['overview', 'Bestand'], ['fill', 'Bef\u00fcllen'], ['order', 'Bestellung'], ['settings', 'Einstellungen']];
+    var tabs = [['fill', 'Bef\u00fcllen'], ['overview', 'Bestand'], ['order', 'Bestellung'], ['settings', 'Einstellungen']];
     var u = urgentCount();
     var who = state.settings.patient ? esc(state.settings.patient) + ' \u00b7 ' : '';
     return '<header class="top"><div class="brand"><div class="brand-name"><div class="logo" aria-hidden="true"><i></i></div><div><h1>Medikationsplaner</h1><div class="sub">' + who + 'Stand ' + today() + '</div></div></div>' +
