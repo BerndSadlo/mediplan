@@ -63,6 +63,8 @@ p { margin: 0; }
 .ph-tile { flex: 1 1 0; border: 0; font-size: 2rem; font-weight: 600; letter-spacing: -.01em; padding: 8px 12px; text-align: center; }
 .ph-tile h1 { font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
 .ph-tile.here { background: #5f6b69; color: #fff; cursor: default; }
+.ph-tile.act { background: var(--accent); color: var(--accent-ink); }
+.ph-tile.act:disabled { background: #9db3b0; color: #fff; cursor: not-allowed; }
 .ph-count { min-width: 40px; height: 40px; padding: 0 8px; border-radius: 20px; background: #fff; color: #14201e; font-size: 1.4rem; font-weight: 700; display: inline-grid; place-items: center; }
 @media (max-width: 640px) { .ph-tile { font-size: 1.4rem; } .ph-back { min-width: 84px; font-size: 1.05rem; } .pagehead { min-height: 64px; } }
 
@@ -1086,10 +1088,17 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   function countHtml(n) { return n > 0 ? '<span class="ph-count" aria-label="' + n + ' dringend">' + n + '</span>' : ''; }
   function pageHead() {
     function back(label, tab) { return '<button class="ph-back" data-act="tab" data-tab="' + tab + '" aria-label="Zurück: ' + label + '">' + CHEVRON_SVG + label + '</button>'; }
+    function backAct(label, act) { return '<button class="ph-back" data-act="' + act + '">' + CHEVRON_SVG + label + '</button>'; }
+    function actTile(label, act, disabled) { return '<button class="ph-tile act" data-act="' + act + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>'; }
     function here(label, extra, style) { return '<div class="ph-tile here" aria-current="page"' + (style ? ' style="' + style + '"' : '') + '><h1>' + label + '</h1>' + (extra || '') + '</div>'; }
     function go2(label, tab, style, extra) { return '<button class="ph-tile" data-act="tab" data-tab="' + tab + '" style="' + style + '">' + label + (extra || '') + '</button>'; }
     var sm = stockModel(), fm = fillModel(), t = ui.tab, parts;
-    if (t === 'fill') parts = [back('Start', 'home'), here('Befüllen'), go2('Bestand', 'overview', tileStyle(sm.rgb))];
+    if (t === 'fill') {
+      normalizeRun(); var run = state.run;
+      if (run && run.finished) parts = [backAct('Zurück', 'runBackToLast'), actTile('Fertig', 'runFinish'), go2('Bestand', 'overview', tileStyle(sm.rgb))];
+      else if (!run) parts = [back('Start', 'home'), actTile('Befüllung starten', 'runStart', !buildQueue().length), go2('Bestand', 'overview', tileStyle(sm.rgb))];
+      else parts = [back('Start', 'home'), here('Befüllen'), go2('Bestand', 'overview', tileStyle(sm.rgb))];
+    }
     else if (t === 'overview') parts = [back('Start', 'home'), here('Bestand'), go2('Bestellen', 'order', tileStyle(orderTileRgb(sm)), countHtml(sm.urgent))];
     else if (t === 'order') parts = [back('Bestand', 'overview'), here('Bestellung', countHtml(sm.urgent), tileStyle(orderTileRgb(sm)))];
     else if (t === 'print') parts = [back('Start', 'home'), here('Medikationsplan')];
@@ -1107,10 +1116,10 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var fm = fillModel(), sm = stockModel();
     function tile(cls, tab, rgb, title, cap, sub, alert) {
       return '<button class="tile ' + cls + '" data-act="tab" data-tab="' + tab + '" style="' + tileStyle(rgb) + '">' + (alert ? ALERT_SVG : '') + '<span class="tile-title">' + title + '</span>' +
-        '<span class="tile-cap">' + cap + '</span>' + (sub ? '<span class="tile-sub">' + sub + '</span>' : '') + '</button>';
+        (cap ? '<span class="tile-cap">' + cap + '</span>' : '') + (sub ? '<span class="tile-sub">' + sub + '</span>' : '') + '</button>';
     }
     return '<div class="tiles"><div class="tile-row">' + tile('t-fill', 'fill', fm.rgb, 'Befüllen', fm.cap, fm.sub, fm.alert) + tile('t-stock', 'overview', sm.rgb, 'Bestand', sm.cap, sm.sub, sm.alert) + '</div>' +
-      tile('t-plan', 'print', [207, 229, 244], 'Medikationsplan', state.meds.length + (state.meds.length === 1 ? ' Position' : ' Positionen') + ' · PDF, Mail, Druck', '', false).replace('color:#14201e', 'color:#123f5e') +
+      tile('t-plan', 'print', [207, 229, 244], 'Medikationsplan', '', '', false).replace('color:#14201e', 'color:#123f5e') +
       '<button class="tile t-set" data-act="tab" data-tab="settings" style="background:#f3dddb;color:#6a2b28"><span class="tile-title">Einstellungen</span></button></div>';
   }
 
@@ -1124,14 +1133,6 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     if (!state.meds.length) return viewEmpty();
     var s = state.settings, plan = L.orderPlan(state.meds, s), out = [];
     if (!storeOk) out.push('<div class="banner warn"><div><strong>Speicher nicht verfügbar</strong>Änderungen gehen beim Schließen verloren. Bitte unter Einstellungen eine Sicherung erstellen.</div></div>');
-    if (plan.hint !== 'none') {
-      var names = plan.urgent.map(function (m) { return esc(m.name); }).join(', ');
-      var more = plan.bundle.length;
-      var text = plan.hint === 'urgent'
-        ? '<strong>' + plan.urgent.length + ' ' + (plan.urgent.length === 1 ? 'Präparat' : 'Präparate') + ' unter der Bestellschwelle</strong>' + names + (more ? '. ' + more + ' weitere liegen im Bestellfenster und lassen sich mitbestellen.' : '.')
-        : '<strong>Sammelbestellung sinnvoll</strong>' + plan.bundle.length + ' Präparate liegen im Bestellfenster.';
-      out.push('<div class="banner ' + (plan.hint === 'urgent' ? 'bad' : 'warn') + '"><div>' + text + '</div><button class="btn" data-act="tab" data-tab="order">Zur Bestellung</button></div>');
-    }
     var unknown = state.meds.filter(function (m) { return L.status(m, s).level === 'unknown'; }).length;
     if (unknown) out.push('<div class="banner info"><div><strong>Für ' + unknown + ' Präparate fehlt der Bestand</strong>Packungsgröße und Bestand beim jeweiligen Präparat eintragen, dann rechnet die App mit.</div><button class="btn" data-act="tab" data-tab="plan">Bestände erfassen</button></div>');
     if (Sync && syncCfg.enabled && (Sync.status().state === 'error' || Sync.status().state === 'conflict')) out.push('<div class="banner bad"><div><strong>Automatische Sicherung: ' + (Sync.status().state === 'conflict' ? 'Entscheidung nötig' : 'Fehler') + '</strong>' + esc(Sync.status().msg) + '</div><button class="btn" data-act="toBackup">Zur Sicherung</button></div>');
@@ -1207,7 +1208,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     }).join('');
     var input = '<input type="text" inputmode="numeric" aria-label="Anzahl Tage" id="runDaysInput" data-field="runDays" value="' + days + '">';
     return '<section class="card stack"><div class="card-head"><h2>Durchgang vorbereiten</h2></div><div class="row"><span style="font-weight:600">Die Behälter werden gefüllt für</span>' +
-      stepper('runDays', '', input, false) + '<span style="font-weight:600">Tage</span><span class="grow"></span><button class="btn primary" data-act="runStart"' + (queue.length ? '' : ' disabled') + '>Befüllung starten</button></div>' +
+      stepper('runDays', '', input, false) + '<span style="font-weight:600">Tage</span></div>' +
       '<div class="table">' + rows + '</div>' +
       (skipped.length ? '<p class="sub">Nicht in der Befüllung: ' + skipped.map(function (m) { return esc(m.name); }).join(', ') + '</p>' : '') + '</section>';
   }
@@ -1257,8 +1258,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     }).join('');
     var plan = L.orderPlan(state.meds, state.settings);
     var hint = plan.hint !== 'none' ? '<div class="banner ' + (plan.hint === 'urgent' ? 'bad' : 'warn') + '"><div><strong>' + (plan.hint === 'urgent' ? 'Nachbestellung nötig' : 'Sammelbestellung sinnvoll') + '</strong>' + (plan.urgent.length + plan.bundle.length) + ' Präparate haben die Schwelle bzw. das Bestellfenster erreicht.</div><button class="btn" data-act="runFinishOrder">Zur Bestellung</button></div>' : '';
-    return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Durchgang fertig</h2><span class="sub">' + done + ' gebucht, ' + skipped + ' übersprungen' + (short ? ', ' + short + ' mit Fehlmenge' : '') + '</span></div>' + hint + '<div class="table">' + rows + '</div>' +
-      '<div class="row"><button class="btn" data-act="runBackToLast">← Zurück</button><span class="grow"></span><button class="btn primary" data-act="runFinish">Fertig</button></div></section>';
+    return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Durchgang fertig</h2><span class="sub">' + done + ' gebucht, ' + skipped + ' übersprungen' + (short ? ', ' + short + ' mit Fehlmenge' : '') + '</span></div>' + hint + '<div class="table">' + rows + '</div></section>';
   }
 
   /* ---------- Reiter: Medikamente ---------- */
@@ -1317,7 +1317,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 10:56';
+  var APP_VERSION = '2026-12-02 11:38';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1449,6 +1449,9 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<tbody><tr class="sec"><td colspan="11">Dauermedikation</td></tr>' + rows + '</tbody></table>' +
       '<p class="pd-foot">Erstellt mit dem Medikationsplaner. Kein amtlicher bundeseinheitlicher Medikationsplan (kein Barcode). Die Medikation darf nur nach ärztlicher Anweisung geändert werden.</p></div>';
   }
+  /* Weitere Knoepfe der Plan-Seite (PDF speichern, Drucken, Mail-Entwurf): Funktionen bleiben erhalten, Anzeige hier zuschalten. */
+  var PLAN_EXTRAS = false;
+  try { PLAN_EXTRAS = localStorage.getItem('mediplaner.extras') === '1'; } catch (e) { PLAN_EXTRAS = false; }
   function pdfName() { return 'Medikationsplan_' + isoDay() + '.pdf'; }
   function viewPrint() {
     var m = planModel(), s = state.settings;
@@ -1456,9 +1459,13 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var body = 'Guten Tag,\n\nanbei der aktuelle Medikationsplan (Stand ' + today() + ').\nBitte das gespeicherte PDF als Anhang hinzufügen.\n\n' + (s.mailOutro || '');
     var mail = 'mailto:' + encodeURIComponent(s.mailTo || '').replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
     var sandbox = typeof window.claude !== 'undefined';
+    var extras = PLAN_EXTRAS ? '<button class="btn" data-act="pdfSave">PDF speichern</button><button class="btn" data-act="planPrint">' + printLabel() + '</button><a class="btn quiet" href="' + mail + '" data-act="orderMail">Mail-Entwurf ohne Anhang</a>' : '';
+    var help = PLAN_EXTRAS
+      ? 'Auf dem iPad öffnet „PDF senden / Drucken“ das Teilen-Menü. Dort „Mail“ wählen, dann hängt das PDF als Anhang in der neuen Mail. „Drucken“ nutzt AirPrint' + (STANDALONE ? ' über das Teilen-Menü (Eintrag „Drucken“)' : '') + '.'
+      : 'Auf dem iPad öffnet „PDF senden / Drucken“ das Teilen-Menü. Dort „Mail“ wählen, dann hängt das PDF als Anhang in der neuen Mail, oder „Drucken“ für AirPrint.';
     return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Medikationsplan</h2><span class="sub">' + m.rows.length + ' Positionen, aktueller Stand</span></div>' +
-      '<div class="row"><button class="btn primary" data-act="pdfShare">PDF teilen / per Mail senden</button><button class="btn" data-act="pdfSave">PDF speichern</button><button class="btn" data-act="planPrint">' + printLabel() + '</button><a class="btn quiet" href="' + mail + '" data-act="orderMail">Mail-Entwurf ohne Anhang</a></div>' +
-      '<p class="sub">Auf dem iPad öffnet „PDF teilen“ das Teilen-Menü. Dort „Mail“ wählen, dann hängt das PDF als Anhang in der neuen Mail. „Drucken“ nutzt AirPrint' + (STANDALONE ? ' über das Teilen-Menü (Eintrag „Drucken“)' : '') + '.' + (sandbox ? ' In dieser Vorschau ist der Direktdruck gesperrt: PDF speichern und aus der Dateien-App drucken.' : '') + ' Wirkstoff, Handelsname, Form und Hinweise pflegst Du beim jeweiligen Präparat unter „Medikamente“.</p>' +
+      '<div class="row"><button class="btn primary" data-act="pdfShare">PDF senden / Drucken</button>' + extras + '</div>' +
+      '<p class="sub">' + help + (sandbox ? ' In dieser Vorschau ist der Direktdruck gesperrt: PDF speichern und aus der Dateien-App drucken.' : '') + ' Wirkstoff, Handelsname, Form und Hinweise pflegst Du beim jeweiligen Präparat unter „Medikamente“.</p>' +
       '<div class="paper-wrap">' + planHtml(m) + '</div></section>';
   }
 
