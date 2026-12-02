@@ -60,13 +60,14 @@ p { margin: 0; }
 .pagehead { display: flex; gap: 12px; min-height: 76px; }
 .ph-back, .ph-tile { border-radius: 20px; font: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 14px; cursor: pointer; }
 .ph-back { flex: 0 0 auto; min-width: 104px; padding: 0 18px; border: 1px solid #d0d7d5; background: #fff; color: var(--ink); font-size: 1.2rem; font-weight: 600; gap: 8px; }
-.ph-tile { flex: 1 1 0; border: 0; font-size: 2rem; font-weight: 600; letter-spacing: -.01em; padding: 8px 12px; text-align: center; }
+.ph-back.wide { flex: 1 1 0; box-sizing: border-box; border: 0; box-shadow: inset 0 0 0 1px #d0d7d5; padding: 8px 12px; font-size: 2rem; font-weight: 600; letter-spacing: -.01em; gap: 14px; }
+.ph-tile { flex: 1 1 0; box-sizing: border-box; border: 0; font-size: 2rem; font-weight: 600; letter-spacing: -.01em; padding: 8px 12px; text-align: center; }
 .ph-tile h1 { font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
 .ph-tile.here { background: #5f6b69; color: #fff; cursor: default; }
 .ph-tile.act { background: var(--accent); color: var(--accent-ink); }
 .ph-tile.act:disabled { background: #9db3b0; color: #fff; cursor: not-allowed; }
 .ph-count { min-width: 40px; height: 40px; padding: 0 8px; border-radius: 20px; background: #fff; color: #14201e; font-size: 1.4rem; font-weight: 700; display: inline-grid; place-items: center; }
-@media (max-width: 640px) { .ph-tile { font-size: 1.4rem; } .ph-back { min-width: 84px; font-size: 1.05rem; } .pagehead { min-height: 64px; } }
+@media (max-width: 640px) { .ph-tile, .ph-back.wide { font-size: 1.4rem; } .ph-back { min-width: 84px; font-size: 1.05rem; } .pagehead { min-height: 64px; } }
 
 /* Startseite: Kacheln */
 #app.is-home { display: flex; flex-direction: column; height: 100%; }
@@ -1095,7 +1096,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var sm = stockModel(), fm = fillModel(), t = ui.tab, parts;
     if (t === 'fill') {
       normalizeRun(); var run = state.run;
-      if (run && run.finished) parts = [backAct('Zurück', 'runBackToLast'), actTile('Fertig', 'runFinish'), go2('Bestand', 'overview', tileStyle(sm.rgb))];
+      if (run && run.finished) parts = [backAct('Zurück', 'runBackToLast').replace('class="ph-back"', 'class="ph-back wide"'), actTile('Fertig', 'runFinish')];
       else if (!run) parts = [back('Start', 'home'), actTile('Befüllung starten', 'runStart', !buildQueue().length), go2('Bestand', 'overview', tileStyle(sm.rgb))];
       else parts = [back('Start', 'home'), here('Befüllen'), go2('Bestand', 'overview', tileStyle(sm.rgb))];
     }
@@ -1317,7 +1318,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 11:42';
+  var APP_VERSION = '2026-12-02 11:57';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
