@@ -983,7 +983,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   /* ---------- Speicher ---------- */
   var storeOk = true;
   function freshState() {
-    return { v: 1, meds: clone(SEED).map(function (m) { m.packSize = null; m.stock = null; m.photo = null; return m; }), settings: clone(DEFAULT_SETTINGS), log: [], run: null, lastRun: null, lastExport: null, savedAt: 0 };
+    return { v: 1, meds: clone(SEED).map(function (m) { m.packSize = null; m.stock = null; m.photo = null; return m; }), settings: clone(DEFAULT_SETTINGS), doctors: [], log: [], run: null, lastRun: null, lastExport: null, savedAt: 0 };
   }
   function normalize(s) {
     var f = freshState();
@@ -995,6 +995,15 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
         for (var i = 0; i < SEED.length; i++) if (SEED[i].id === m.id) { if (SEED[i].substance) m.substance = SEED[i].substance; if (SEED[i].brand) m.brand = SEED[i].brand; }
       }
     });
+    if (!Array.isArray(s.doctors)) {
+      /* Migration: bisherige Empfaenger-Felder der Einstellungen werden zur ersten Praxis, alle Praeparate werden ihr zugeordnet */
+      var st = s.settings; s.doctors = [];
+      if (st.mailTo || st.mailPractice || st.mailStreet || st.mailZip || st.mailCity) {
+        var d0 = { id: 'doc-' + Date.now().toString(36), name: st.mailPractice || '', email: st.mailTo || '', street: st.mailStreet || '', zip: st.mailZip || '', city: st.mailCity || '' };
+        s.doctors.push(d0); s.meds.forEach(function (m) { if (!m.doctorId) m.doctorId = d0.id; });
+      }
+      st.mailTo = st.mailPractice = st.mailStreet = st.mailZip = st.mailCity = '';
+    }
     s.run = s.run || null; s.lastRun = s.lastRun || null; s.lastExport = s.lastExport || null; s.savedAt = Number(s.savedAt) || 0; s.v = 1;
     return s;
   }
@@ -1013,7 +1022,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   var state = loadState() || freshState();
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* optional */ }
 
-  var ui = { tab: 'home', sub: 'general', modal: null, confirmFn: null, orderSel: null, orderPacks: {}, runDays: null, custom: false, customVal: '', photoTarget: null, importText: '', syncForm: {} };
+  var ui = { tab: 'home', sub: 'general', modal: null, confirmFn: null, orderSel: null, orderDoc: null, orderPacks: {}, runDays: null, custom: false, customVal: '', photoTarget: null, importText: '', syncForm: {} };
 
   /* ---------- Kleine UI-Bausteine ---------- */
   var CHIP = { urgent: ['▲', 'Jetzt bestellen'], bundle: ['◆', 'Mitbestellen'], ok: ['●', 'Ausreichend'], unknown: ['○', 'Bestand fehlt'], none: ['–', 'Nicht geführt'] };
@@ -1272,16 +1281,34 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   }
 
   /* ---------- Reiter: Bestellung ---------- */
+  /* ---------- Aerzte / Empfaenger ---------- */
+  function docById(id) { for (var i = 0; i < state.doctors.length; i++) if (state.doctors[i].id === id) return state.doctors[i]; return null; }
+  function medDoc(m) { return m.doctorId ? docById(m.doctorId) : null; }
+  function recipients() {
+    var list = state.doctors.map(function (d) { return { id: d.id, doc: d, name: d.name || 'Ohne Namen' }; });
+    if (!list.length || state.meds.some(function (m) { return !medDoc(m); })) list.push({ id: '', doc: null, name: list.length ? 'Ohne Zuordnung' : 'Ohne Empfänger' });
+    return list;
+  }
+  function medsOf(rid) { return state.meds.filter(function (m) { var d = medDoc(m); return (d ? d.id : '') === rid; }); }
+  function curRecipient() {
+    var rs = recipients(), i;
+    for (i = 0; i < rs.length; i++) if (rs[i].id === ui.orderDoc) return rs[i];
+    var best = rs[0];
+    for (i = 0; i < rs.length; i++) if (L.orderPlan(medsOf(rs[i].id), state.settings).preselect.length) { best = rs[i]; break; }
+    ui.orderDoc = best.id; return best;
+  }
+  function recipAddr(r) { var d = r.doc; return d ? { mailPractice: d.name, mailStreet: d.street, mailZip: d.zip, mailCity: d.city } : {}; }
+  function fileTag(r) { return state.doctors.length > 1 && r.doc && r.doc.name ? '_' + r.doc.name.trim().replace(/[^A-Za-z0-9\u00c4\u00d6\u00dc\u00e4\u00f6\u00fc\u00df]+/g, '-').replace(/^-|-$/g, '') : ''; }
   function orderItems() {
-    var plan = L.orderPlan(state.meds, state.settings);
-    if (ui.orderSel === null) { ui.orderSel = {}; plan.preselect.forEach(function (m) { ui.orderSel[m.id] = true; }); }
+    var plan = L.orderPlan(medsOf(curRecipient().id), state.settings);
+    if (ui.orderSel === null) { ui.orderSel = {}; L.orderPlan(state.meds, state.settings).preselect.forEach(function (m) { ui.orderSel[m.id] = true; }); }
     return plan;
   }
   function packsFor(m) {
     return ui.orderPacks[m.id] != null ? ui.orderPacks[m.id] : L.suggestedPacks(m, state.settings);
   }
   function selectedOrder() {
-    return state.meds.filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; }).map(function (m) {
+    return medsOf(curRecipient().id).filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; }).map(function (m) {
       return { name: m.name, strength: m.strength, packs: packsFor(m), packSize: m.packSize };
     });
   }
@@ -1294,15 +1321,8 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub num">' + info + '</div></div><div>' + chip(st.level) + '</div>' +
       '<div class="row" style="gap:8px">' + stepper('orderPacks', 'data-id="' + m.id + '"', '<input type="text" inputmode="numeric" aria-label="Packungen" data-field="orderPacks" data-id="' + m.id + '" value="' + packsFor(m) + '">', true) + '<span class="sub">Pack.' + pk + '</span></div></div>';
   }
-  function addressFields(hint) {
-    var s = state.settings;
-    return '<label class="field">Praxisname<input type="text" data-set="mailPractice" value="' + esc(s.mailPractice) + '" autocomplete="off"></label>' +
-      '<label class="field">Straße und Hausnummer<input type="text" data-set="mailStreet" value="' + esc(s.mailStreet) + '" autocomplete="street-address"></label>' +
-      '<label class="field">PLZ<input type="text" inputmode="numeric" data-set="mailZip" value="' + esc(s.mailZip) + '" autocomplete="postal-code"></label>' +
-      '<label class="field">Ort<input type="text" data-set="mailCity" value="' + esc(s.mailCity) + '" autocomplete="address-level2">' + (hint ? '<span class="hint">' + hint + '</span>' : '') + '</label>';
-  }
   function orderDocHtml(items) {
-    var s = state.settings, addr = L.addressLines(s);
+    var s = state.settings, addr = L.addressLines(recipAddr(curRecipient()));
     var rows = items.map(function (it, i) {
       return '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(it.name) + '</td><td>' + esc(it.strength) + '</td><td class="c">' + it.packs + '</td><td>' + (Number(it.packSize) > 0 ? '\u00e0 ' + esc(L.fmtQty(it.packSize)) + ' St\u00fcck' : '') + '</td></tr>';
     }).join('');
@@ -1315,14 +1335,14 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 15:16';
+  var APP_VERSION = '2026-12-02 15:34';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
   function printLabel() { return STANDALONE ? 'Drucken (PDF)' : 'Drucken'; }
   function orderPdfModel(items) {
     var s = state.settings;
-    return { addr: L.addressLines(s), date: today(), subject: L.buildSubject(s), intro: L.orderIntro(s), outro: (s.mailOutro || '').trim(),
+    return { addr: L.addressLines(recipAddr(curRecipient())), date: today(), subject: L.buildSubject(s), intro: L.orderIntro(s), outro: (s.mailOutro || '').trim(),
       items: items.map(function (it) { return { name: it.name, strength: it.strength, packs: it.packs, packSize: Number(it.packSize) > 0 ? '\u00e0 ' + L.fmtQty(it.packSize) + ' St\u00fcck' : '' }; }) };
   }
   function printViaPdf(name, bytes) {
@@ -1337,11 +1357,11 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     try { window.print(); } catch (e) { showToast('Drucken ist hier nicht m\u00f6glich.'); }
   }
   function viewOrder() {
-    var plan = orderItems(), s = state.settings;
+    var plan = orderItems(), s = state.settings, cur = curRecipient();
     var items = selectedOrder();
     var text = L.buildOrderText(items, s, today());
     var subject = L.buildSubject(s);
-    var mail = 'mailto:' + encodeURIComponent(s.mailTo || '').replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(text);
+    var mail = 'mailto:' + encodeURIComponent(cur.doc ? cur.doc.email || '' : '').replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(text);
     var dis = items.length ? '' : ' disabled';
     function group(title, list, note) {
       if (!list.length) return '';
@@ -1352,11 +1372,17 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       : '<div class="banner info"><div><strong>Aktuell keine Bestellung nötig</strong>Du kannst trotzdem Präparate auswählen.</div></div>';
     var winText = s.mode === 'days' ? 'Reichweite unter ' + s.urgentDays + ' Tagen oder höchstens ' + s.minPieces + ' Stück' : 'höchstens ' + s.minPieces + ' Stück';
     var fenster = s.mode === 'days' ? 'Reichweite unter ' + s.bundleDays + ' Tagen' : 'höchstens ' + s.bundlePieces + ' Stück';
-    var out = intro + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst');
+    var rs = recipients();
+    var opts = rs.map(function (r) {
+      var n = L.orderPlan(medsOf(r.id), s).preselect.length;
+      return '<option value="' + esc(r.id) + '"' + (r.id === cur.id ? ' selected' : '') + '>' + esc(r.name) + (n ? ' (' + n + ' zu bestellen)' : '') + '</option>';
+    }).join('');
+    var rinfo = cur.doc ? [cur.doc.email || 'keine E-Mail-Adresse hinterlegt', L.addressLines(recipAddr(cur)).join(', ')].filter(Boolean).join(' \u00b7 ') : 'Keine Praxis zugeordnet. Praxen legst Du unter Einstellungen \u2192 \u00c4rzte an.';
+    var pick = '<section class="card stack"><label class="field">Empfänger der Bestellung<select data-ordersel="1">' + opts + '</select><span class="hint">' + esc(rinfo) + '</span></label></section>';
+    var out = pick + intro + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst');
     out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste (' + items.length + ')</h2><span class="sub">Menge je Präparat deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
-      '<div class="formgrid"><label class="field">Empfänger<input type="email" id="mailTo" data-set="mailTo" value="' + esc(s.mailTo) + '" placeholder="praxis@beispiel.de" autocomplete="off"></label><label class="field">Betreff<input type="text" data-set="mailSubject" value="' + esc(s.mailSubject) + '"></label></div>' +
-      '<div class="formgrid">' + addressFields('Die Adresse erscheint im Kopf des Ausdrucks, nicht in der Mail.') + '</div>' +
-      '<label class="field">Text<textarea readonly id="orderText" rows="' + Math.min(18, items.length + 8) + '">' + esc(text) + '</textarea><span class="hint">Einleitung und Gruß lassen sich unter Einstellungen ändern.</span></label>' +
+      '<p class="sub">Betreff: ' + esc(subject) + '</p>' +
+      '<label class="field">Text<textarea readonly id="orderText" rows="' + Math.min(18, items.length + 8) + '">' + esc(text) + '</textarea><span class="hint">Betreff, Einleitung und Gruß (für alle Empfänger) unter Einstellungen \u2192 Allgemein.</span></label>' +
       '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button><button class="btn"' + dis + ' data-act="orderPrint">' + printLabel() + '</button></div>' +
       '<p class="sub">Alternativ zur Mail: „Drucken“ erstellt ein Blatt mit der Empfängeradresse im Kopf (AirPrint). Die Mail wird nicht automatisch gesendet. Du prüfst sie im Mailprogramm und sendest sie selbst. Eingang der Lieferung unter „Bestand“ mit „+ Eingang“ buchen.</p></section>';
     return out;
@@ -1389,9 +1415,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<label class="field">Name des Patienten<input type="text" data-set="patient" value="' + esc(s.patient) + '"><span class="hint">Erscheint in Kopfzeile, Bestelltext und Medikationsplan.</span></label>' +
       '<label class="field">Geburtsdatum<input type="text" data-set="patientDob" value="' + esc(s.patientDob) + '" placeholder="TT.MM.JJJJ"><span class="hint">Erscheint im Medikationsplan und im Bestelltext, dort als (*TT.MM.JJJJ) hinter dem Namen.</span></label>' +
       '<label class="field">Plan erstellt von (optional)<input type="text" data-set="planIssuer" value="' + esc(s.planIssuer) + '"><span class="hint">Erscheint im Kopf des Medikationsplans.</span></label>' +
-      '<label class="field">Empfänger der Bestellung (E-Mail)<input type="email" data-set="mailTo" value="' + esc(s.mailTo) + '" autocomplete="off"></label>' +
-      addressFields('Adresse des Empfängers. Erscheint im Kopf der gedruckten Bestellung.') +
-      '<label class="field">Betreff<input type="text" data-set="mailSubject" value="' + esc(s.mailSubject) + '"><span class="hint">Mit {patient} wird der Name des Patienten eingesetzt.</span></label></div>' +
+      '<label class="field">Betreff<input type="text" data-set="mailSubject" value="' + esc(s.mailSubject) + '"><span class="hint">Mit {patient} wird der Name des Patienten eingesetzt. Betreff, Einleitung und Gruß gelten für alle Empfänger.</span></label></div>' +
       '<label class="field">Einleitung<textarea data-set="mailIntro" rows="3" style="font-family:inherit">' + esc(s.mailIntro) + '</textarea></label>' +
       '<label class="field">Grußzeile<textarea data-set="mailOutro" rows="2" style="font-family:inherit">' + esc(s.mailOutro) + '</textarea></label></section>' +
       '<section class="card stack"><h2>Schwellen und Befüllung</h2><div class="formgrid">' +
@@ -1410,12 +1434,27 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
 
 
   /* ---------- Einstellungen: Unterreiter ---------- */
-  var SUBS = [['general', 'Allgemein'], ['plan', 'Medikamente'], ['log', 'Protokoll'], ['backup', 'Sicherung']];
+  function docField(d, key, label, attrs) {
+    return '<label class="field">' + label + '<input type="text" ' + (attrs || '') + ' data-doc="' + d.id + '" data-docf="' + key + '" value="' + esc(d[key]) + '"></label>';
+  }
+  function viewDoctors() {
+    var cards = state.doctors.map(function (d) {
+      var n = state.meds.filter(function (m) { return m.doctorId === d.id; }).length;
+      return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>' + esc(d.name || 'Neue Praxis') + '</h2><span class="sub">' + n + (n === 1 ? ' Präparat' : ' Präparate') + ' zugeordnet</span></div><div class="formgrid">' +
+        docField(d, 'name', 'Praxisname', 'autocomplete="off"') + docField(d, 'email', 'E-Mail (Empfänger der Bestellung)', 'inputmode="email" autocomplete="off"') +
+        docField(d, 'street', 'Straße und Hausnummer', 'autocomplete="off"') + docField(d, 'zip', 'PLZ', 'inputmode="numeric" autocomplete="off"') + docField(d, 'city', 'Ort', 'autocomplete="off"') +
+        '</div><div class="row"><button class="btn danger" data-act="docDelete" data-id="' + d.id + '">Entfernen</button></div></section>';
+    }).join('');
+    return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Ärzte und Praxen</h2><button class="btn primary" data-act="docNew">+ Arzt hinzufügen</button></div>' +
+      '<p class="sub">Eine Praxis je Empfänger von Rezepten. Welche Praxis für ein Präparat zuständig ist, wählst Du unter Medikamente \u2192 Bearbeiten. Betreff, Einleitung und Gruß der Bestellung gelten für alle Praxen (Einstellungen \u2192 Allgemein).</p></section>' +
+      (cards || '<section class="card"><p class="muted">Noch keine Praxis angelegt.</p></section>');
+  }
+  var SUBS = [['general', 'Allgemein'], ['doctors', 'Ärzte'], ['plan', 'Medikamente'], ['log', 'Protokoll'], ['backup', 'Sicherung']];
   function viewSettings() {
     var nav = '<nav class="subtabs" aria-label="Einstellungen">' + SUBS.map(function (t) {
       return '<button class="subtab" data-act="sub" data-sub="' + t[0] + '"' + (ui.sub === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>';
     }).join('') + '</nav>';
-    var body = ui.sub === 'plan' ? viewPlan() : ui.sub === 'log' ? viewLog() : ui.sub === 'backup' ? viewBackup() : viewGeneral();
+    var body = ui.sub === 'doctors' ? viewDoctors() : ui.sub === 'plan' ? viewPlan() : ui.sub === 'log' ? viewLog() : ui.sub === 'backup' ? viewBackup() : viewGeneral();
     return nav + body + '<p class="sub" style="text-align:center;margin:18px 0 6px">Version ' + APP_VERSION + ' \u00b7 ' + (STANDALONE ? 'Home-Bildschirm-App' : 'Browser') + '</p>';
   }
 
@@ -1455,7 +1494,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var m = planModel(), s = state.settings;
     var subject = 'Medikationsplan' + (s.patient ? ' ' + s.patient : '');
     var body = 'Guten Tag,\n\nanbei der aktuelle Medikationsplan (Stand ' + today() + ').\nBitte das gespeicherte PDF als Anhang hinzufügen.\n\n' + (s.mailOutro || '');
-    var mail = 'mailto:' + encodeURIComponent(s.mailTo || '').replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+    var mail = 'mailto:' + encodeURIComponent(state.doctors.length ? state.doctors[0].email || '' : '').replace('%40', '@') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
     var sandbox = typeof window.claude !== 'undefined';
     var extras = PLAN_EXTRAS ? '<button class="btn" data-act="pdfSave">PDF speichern</button><button class="btn" data-act="planPrint">' + printLabel() + '</button><a class="btn quiet" href="' + mail + '" data-act="orderMail">Mail-Entwurf ohne Anhang</a>' : '';
     var help = PLAN_EXTRAS
@@ -1487,6 +1526,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<label class="field">Wirkung (Grund im Plan)<input type="text" data-draft="effect" value="' + esc(d.effect) + '"></label><label class="field">Notiz (nur in der App)<input type="text" data-draft="note" value="' + esc(d.note) + '"></label></div>' +
       '<h3>Angaben f\u00fcr den Medikationsplan</h3><div class="formgrid"><label class="field">Wirkstoff<input type="text" data-draft="substance" value="' + esc(d.substance) + '"></label><label class="field">Handelsname<input type="text" data-draft="brand" value="' + esc(d.brand) + '"></label>' +
       '<label class="field">Form<input type="text" data-draft="form" value="' + esc(d.form) + '" placeholder="z. B. Tabl, RetTabl"></label><label class="field">Hinweise<input type="text" data-draft="hint" value="' + esc(d.hint) + '" placeholder="z. B. vor den Mahlzeiten"></label></div>' +
+      '<label class="field">Praxis für Rezepte<select data-draft="doctorId"><option value="">\u2013 keine Zuordnung \u2013</option>' + state.doctors.map(function (x) { return '<option value="' + esc(x.id) + '"' + (d.doctorId === x.id ? ' selected' : '') + '>' + esc(x.name || 'Ohne Namen') + '</option>'; }).join('') + '</select>' + (state.doctors.length ? '' : '<span class="hint">Noch keine Praxis angelegt: Einstellungen \u2192 Ärzte.</span>') + '</label>' +
       '<h3>Tagesplan (Tabletten pro Zeitfenster)</h3><div class="formgrid">' + slots + '</div>' +
       '<label class="check"><input type="checkbox" data-draft-check="fill"' + (d.fill ? ' checked' : '') + '>In die Befüllung der Behälter einbeziehen</label>' +
       '<label class="check"><input type="checkbox" data-draft-check="track"' + (d.track ? ' checked' : '') + '>Bestand führen</label>' +
@@ -1630,13 +1670,13 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     runFinish: function () {
       markRunDone(state.run); state.run = null; ui.orderSel = null; save(); go('overview'); showToast('Durchgang abgeschlossen');
     },
-    runFinishOrder: function () { markRunDone(state.run); state.run = null; ui.orderSel = null; save(); go('order'); },
+    runFinishOrder: function () { markRunDone(state.run); state.run = null; ui.orderSel = null; ui.orderDoc = null; save(); go('order'); },
 
     photoPickMed: function (d) { ui.photoTarget = { id: d.id }; document.getElementById('photoInput').click(); },
     photoPickDraft: function () { ui.photoTarget = { draft: true }; document.getElementById('photoInput').click(); },
     photoRemoveDraft: function () { ui.modal.draft.photo = null; renderModal(); },
 
-    medNew: function () { ui.modal = { type: 'edit', isNew: true, draft: draftFromMed({ id: uid(), name: '', strength: '', effect: '', note: '', doses: { morgens: 1 }, packSize: null, stock: null, photo: null }) }; renderModal(); },
+    medNew: function () { ui.modal = { type: 'edit', isNew: true, draft: draftFromMed({ id: uid(), name: '', strength: '', effect: '', note: '', doses: { morgens: 1 }, packSize: null, stock: null, photo: null, doctorId: state.doctors.length === 1 ? state.doctors[0].id : null }) }; renderModal(); },
     medEdit: function (d) { var m = getMed(d.id); ui.modal = { type: 'edit', id: m.id, isNew: false, draft: draftFromMed(m) }; renderModal(); },
     medMove: function (d) {
       var i = state.meds.indexOf(getMed(d.id)), j = i + parseInt(d.d, 10);
@@ -1662,7 +1702,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       var m = {
         id: dr.id, name: dr.name.trim(), strength: dr.strength.trim(), effect: dr.effect.trim(), note: dr.note.trim(), doses: doses,
         substance: (dr.substance || '').trim(), brand: (dr.brand || '').trim(), form: (dr.form || '').trim(), hint: (dr.hint || '').trim(),
-        unit: dr.unit === 'Stück' ? undefined : dr.unit, fill: dr.fill, track: dr.track, packSize: (!isNaN(pack) && pack > 0) ? pack : null, stock: stock, photo: dr.photo || null
+        unit: dr.unit === 'Stück' ? undefined : dr.unit, doctorId: docById(dr.doctorId) ? dr.doctorId : null, fill: dr.fill, track: dr.track, packSize: (!isNaN(pack) && pack > 0) ? pack : null, stock: stock, photo: dr.photo || null
       };
       if (ui.modal.isNew) { state.meds.push(m); }
       else {
@@ -1695,16 +1735,25 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       var m = getMed(d.id), el = document.querySelector('[data-field="orderPacks"][data-id="' + d.id + '"]'), cur = parseInt(el.value, 10) || packsFor(m);
       ui.orderPacks[d.id] = Math.max(1, Math.min(99, cur + parseInt(d.d, 10))); render();
     },
+    docNew: function () { state.doctors.push({ id: 'doc-' + uid(), name: '', email: '', street: '', zip: '', city: '' }); save(); render(); },
+    docDelete: function (d) {
+      var x = docById(d.id); if (!x) return;
+      var n = state.meds.filter(function (m) { return m.doctorId === x.id; }).length;
+      askConfirm('Praxis entfernen?', (x.name || 'Diese Praxis') + ' wird gelöscht.' + (n ? ' ' + n + ' zugeordnete Präparate stehen danach unter „Ohne Zuordnung“.' : ''), 'Entfernen', true, function () {
+        state.doctors = state.doctors.filter(function (y) { return y.id !== x.id; }); state.meds.forEach(function (m) { if (m.doctorId === x.id) m.doctorId = null; });
+        ui.orderDoc = null; save(); render();
+      });
+    },
     orderMail: function () { /* Link oeffnet das Mailprogramm */ },
     orderShare: function () {
       var items = selectedOrder(); if (!items.length) return;
-      shareFile('Bestellliste_' + isoDay() + '.txt', L.buildOrderText(items, state.settings, today()), 'text/plain');
+      shareFile('Bestellliste_' + isoDay() + fileTag(curRecipient()) + '.txt', L.buildOrderText(items, state.settings, today()), 'text/plain');
     },
     orderCopy: function () { var items = selectedOrder(); if (items.length) copyText(L.buildOrderText(items, state.settings, today()), 'Bestellliste kopiert'); },
 
     orderPrint: function () {
       var items = selectedOrder(); if (!items.length) return;
-      if (STANDALONE) { printViaPdf('Bestellung_' + isoDay() + '.pdf', window.MediPdf.buildOrder(orderPdfModel(items))); return; }
+      if (STANDALONE) { printViaPdf('Bestellung_' + isoDay() + fileTag(curRecipient()) + '.pdf', window.MediPdf.buildOrder(orderPdfModel(items))); return; }
       printSheet(orderDocHtml(items), 'size: A4 portrait; margin: 18mm;');
     },
 
@@ -1938,6 +1987,9 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     if (el.hasAttribute('data-draft-check')) { ui.modal.draft[el.getAttribute('data-draft-check')] = el.checked; renderModal(); return; }
     if (el.hasAttribute('data-draft-dose')) { var v = L.parseNum(el.value); ui.modal.draft.doses[el.getAttribute('data-draft-dose')] = isNaN(v) ? 0 : Math.max(0, Math.min(9.5, L.round2(v))); renderModal(); return; }
     if (el.hasAttribute('data-sync')) { ui.syncForm[el.getAttribute('data-sync')] = el.value; return; }
+    if (el.hasAttribute('data-docf')) { var dd = docById(el.getAttribute('data-doc')); if (dd) { dd[el.getAttribute('data-docf')] = el.value.trim(); save(); render(); } return; }
+    if (el.hasAttribute('data-ordersel')) { ui.orderDoc = el.value; render(); return; }
+    if (el.tagName === 'SELECT' && el.hasAttribute('data-draft')) { ui.modal.draft[el.getAttribute('data-draft')] = el.value; return; }
     if (el.hasAttribute('data-set')) {
       var key = el.getAttribute('data-set'), val = el.value;
       var numeric = ['defaultDays', 'minPieces', 'urgentDays', 'bundleDays', 'bundlePieces', 'bundleMinCount', 'targetDays'];
