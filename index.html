@@ -1300,8 +1300,8 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   function recipAddr(r) { var d = r.doc; return d ? { mailPractice: d.name, mailStreet: d.street, mailZip: d.zip, mailCity: d.city } : {}; }
   function fileTag(r) { return state.doctors.length > 1 && r.doc && r.doc.name ? '_' + r.doc.name.trim().replace(/[^A-Za-z0-9\u00c4\u00d6\u00dc\u00e4\u00f6\u00fc\u00df]+/g, '-').replace(/^-|-$/g, '') : ''; }
   function orderItems() {
-    var plan = L.orderPlan(medsOf(curRecipient().id), state.settings);
-    if (ui.orderSel === null) { ui.orderSel = {}; L.orderPlan(state.meds, state.settings).preselect.forEach(function (m) { ui.orderSel[m.id] = true; }); }
+    var plan = L.orderPlan(state.meds, state.settings);
+    if (ui.orderSel === null) { ui.orderSel = {}; plan.preselect.forEach(function (m) { ui.orderSel[m.id] = true; }); }
     return plan;
   }
   function packsFor(m) {
@@ -1317,6 +1317,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var t = L.totalStock(m);
     var info = t === null ? 'Bestand nicht erfasst' : fmt(t) + ' Stück, ' + (st.days != null ? 'Reichweite ' + Math.floor(st.days) + ' Tage' : '');
     var pk = m.packSize ? ' à ' + fmt(m.packSize) : ' (Größe fehlt)';
+    var dc = medDoc(m); if (state.doctors.length > 1) info += ' · ' + (dc ? (dc.name || 'Ohne Namen') : 'ohne Praxis');
     return '<div class="tr ' + st.level + '" style="grid-template-columns:36px minmax(180px,2fr) 1.6fr auto;"><div><input type="checkbox" style="width:26px;height:26px;accent-color:var(--accent)" aria-label="' + esc(m.name) + ' bestellen" data-act="orderToggle" data-id="' + m.id + '"' + (on ? ' checked' : '') + '></div>' +
       '<div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub num">' + info + '</div></div><div>' + chip(st.level) + '</div>' +
       '<div class="row" style="gap:8px">' + stepper('orderPacks', 'data-id="' + m.id + '"', '<input type="text" inputmode="numeric" aria-label="Packungen" data-field="orderPacks" data-id="' + m.id + '" value="' + packsFor(m) + '">', true) + '<span class="sub">Pack.' + pk + '</span></div></div>';
@@ -1335,7 +1336,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 15:34';
+  var APP_VERSION = '2026-12-02 15:43';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1374,14 +1375,14 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var fenster = s.mode === 'days' ? 'Reichweite unter ' + s.bundleDays + ' Tagen' : 'höchstens ' + s.bundlePieces + ' Stück';
     var rs = recipients();
     var opts = rs.map(function (r) {
-      var n = L.orderPlan(medsOf(r.id), s).preselect.length;
-      return '<option value="' + esc(r.id) + '"' + (r.id === cur.id ? ' selected' : '') + '>' + esc(r.name) + (n ? ' (' + n + ' zu bestellen)' : '') + '</option>';
+      var n = medsOf(r.id).filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; }).length;
+      return '<option value="' + esc(r.id) + '"' + (r.id === cur.id ? ' selected' : '') + '>' + esc(r.name) + (n ? ' (' + n + ' gewählt)' : '') + '</option>';
     }).join('');
     var rinfo = cur.doc ? [cur.doc.email || 'keine E-Mail-Adresse hinterlegt', L.addressLines(recipAddr(cur)).join(', ')].filter(Boolean).join(' \u00b7 ') : 'Keine Praxis zugeordnet. Praxen legst Du unter Einstellungen \u2192 \u00c4rzte an.';
-    var pick = '<section class="card stack"><label class="field">Empfänger der Bestellung<select data-ordersel="1">' + opts + '</select><span class="hint">' + esc(rinfo) + '</span></label></section>';
-    var out = pick + intro + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst');
-    out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste (' + items.length + ')</h2><span class="sub">Menge je Präparat deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
-      '<p class="sub">Betreff: ' + esc(subject) + '</p>' +
+    var pick = '<label class="field">Empfänger (Verschreiber)<select data-ordersel="1">' + opts + '</select><span class="hint">' + esc(rinfo) + '</span></label>';
+    var out = intro + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst');
+    out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste (' + items.length + ')</h2><span class="sub">Menge deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
+      pick + '<p class="sub">Betreff: ' + esc(subject) + '</p>' +
       '<label class="field">Text<textarea readonly id="orderText" rows="' + Math.min(18, items.length + 8) + '">' + esc(text) + '</textarea><span class="hint">Betreff, Einleitung und Gruß (für alle Empfänger) unter Einstellungen \u2192 Allgemein.</span></label>' +
       '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button><button class="btn"' + dis + ' data-act="orderPrint">' + printLabel() + '</button></div>' +
       '<p class="sub">Alternativ zur Mail: „Drucken“ erstellt ein Blatt mit der Empfängeradresse im Kopf (AirPrint). Die Mail wird nicht automatisch gesendet. Du prüfst sie im Mailprogramm und sendest sie selbst. Eingang der Lieferung unter „Bestand“ mit „+ Eingang“ buchen.</p></section>';
