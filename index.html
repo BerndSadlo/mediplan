@@ -760,7 +760,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var setT = env.setTimeout || function (f, ms) { return root.setTimeout(f, ms); };
     var clearT = env.clearTimeout || function (t) { root.clearTimeout(t); };
     var st = { state: 'off', msg: '', at: 0 };
-    var conflict = null, keyCache = null, chain = Promise.resolve(), timer = null, retry = null;
+    var conflict = null, keyCache = null, verifiedId = null, chain = Promise.resolve(), timer = null, retry = null;
 
     function active() { return !!(cfg.enabled && cfg.repo && cfg.token && cfg.pass); }
     function setStatus(state, msg, code) { st = { state: state, msg: msg || '', at: now(), code: code || null }; if (env.onStatus) env.onStatus(st, conflict); }
@@ -820,8 +820,27 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
 
     /* ----- Hochladen ----- */
     function stamp() { var d = new Date(now()); return d.toISOString().slice(0, 16).replace('T', ' '); }
-    function doPush(local, retried) {
+    function pid() { return cfg.repo + '|' + cfg.pass; }
+    /* Vor dem Ueberschreiben pruefen, ob die Datei auf GitHub mit der eingetragenen Passphrase lesbar ist.
+       Sonst wuerde ein Geraet mit anderer Passphrase die Sicherung still neu verschluesseln und alle anderen aussperren. */
+    function verifyPass(local) {
+      if (!cfg.shaData || verifiedId === pid()) return Promise.resolve(true);
+      return get(FILE_DATA).then(function (txt) {
+        if (txt == null) return true;
+        var envl = parseEnvelope(txt);
+        return keyFor(envl.salt, envl.iter || ITER).then(function (key) {
+          return open(subtle, key, envl).then(function () { verifiedId = pid(); return true; }, function () { toConflict(envl.savedAt || 0, local.savedAt || 0, false); return false; });
+        });
+      });
+    }
+    function doPush(local, retried, force) {
       setStatus('busy', 'Sichere …');
+      return (force ? Promise.resolve(true) : verifyPass(local)).then(function (ok) {
+        if (!ok) return 'conflict';
+        return doPushInner(local, retried);
+      });
+    }
+    function doPushInner(local, retried) {
       return keyFor(ensureSalt(), ITER).then(function (key) {
         var photosJson = JSON.stringify(local.photos || {});
         return sha256hex(subtle, photosJson).then(function (sig) {
@@ -834,7 +853,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
           }).then(function (text) {
             return put(FILE_DATA, text, cfg.shaData, 'Sicherung ' + stamp());
           }).then(function (sha) {
-            cfg.shaData = sha; cfg.lastSynced = local.savedAt; persistMeta();
+            cfg.shaData = sha; cfg.lastSynced = local.savedAt; persistMeta(); verifiedId = pid();
             okStatus('');
             if (env.snapshot().savedAt !== local.savedAt) changed();
             return 'pushed';
@@ -872,7 +891,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
         return sha256hex(subtle, JSON.stringify(rem.photos || {})).then(function (sig) {
           env.adopt({ savedAt: envl.savedAt, data: rem.data, photos: rem.photos || {} });
           cfg.salt = envl.salt; cfg.lastSynced = envl.savedAt; cfg.shaData = files[FILE_DATA]; cfg.shaPhotos = files[FILE_PHOTOS] || null; cfg.photosSig = files[FILE_PHOTOS] ? sig : null;
-          conflict = null; persistMeta();
+          conflict = null; persistMeta(); verifiedId = pid();
           okStatus('Stand von GitHub geladen.');
           return 'adopted';
         });
@@ -947,7 +966,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
               return sha256hex(subtle, JSON.stringify(rem.photos || {})).then(function (sig) {
                 env.adopt({ savedAt: envl.savedAt, data: rem.data, photos: rem.photos || {} });
                 cfg.salt = envl.salt; cfg.lastSynced = envl.savedAt; cfg.shaData = files[FILE_DATA]; cfg.shaPhotos = files[FILE_PHOTOS] || null; cfg.photosSig = files[FILE_PHOTOS] ? sig : null;
-                conflict = null; persistMeta(); okStatus('Stand von GitHub geladen.');
+                conflict = null; persistMeta(); verifiedId = pid(); okStatus('Stand von GitHub geladen.');
                 return 'adopted';
               });
             });
@@ -964,12 +983,12 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
           conflict = null;
           var local = env.snapshot();
           if (!local.savedAt) local.savedAt = now();
-          return doPush(local, true);
+          return doPush(local, true, true);
         });
       });
     }
-    function forgetKey() { keyCache = null; }
-    function reset() { clearT(timer); clearT(retry); timer = null; retry = null; conflict = null; keyCache = null; setStatus('off', ''); }
+    function forgetKey() { keyCache = null; verifiedId = null; }
+    function reset() { clearT(timer); clearT(retry); timer = null; retry = null; conflict = null; keyCache = null; verifiedId = null; setStatus('off', ''); }
 
     return { check: check, changed: changed, flush: flush, pushNow: pushNow, pullForce: pullForce, pushForce: pushForce, forgetKey: forgetKey, reset: reset, active: active,
       status: function () { return st; }, conflict: function () { return conflict; } };
@@ -1400,7 +1419,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 16:31';
+  var APP_VERSION = '2026-12-02 22:35';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
