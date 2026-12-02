@@ -1034,7 +1034,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   /* ---------- Speicher ---------- */
   var storeOk = true;
   function freshState() {
-    return { v: 1, meds: clone(SEED).map(function (m) { m.packSize = null; m.stock = null; m.photo = null; return m; }), settings: clone(DEFAULT_SETTINGS), doctors: [], log: [], run: null, lastRun: null, lastExport: null, savedAt: 0 };
+    return { v: 1, meds: clone(SEED).map(function (m) { m.packSize = m.packSize || null; m.stock = null; m.photo = null; return m; }), settings: clone(DEFAULT_SETTINGS), doctors: [], log: [], run: null, lastRun: null, lastExport: null, savedAt: 0 };
   }
   function normalize(s) {
     var f = freshState();
@@ -1419,7 +1419,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 22:35';
+  var APP_VERSION = '2026-12-02 22:45';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
