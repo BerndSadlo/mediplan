@@ -1099,7 +1099,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       normalizeRun(); var run = state.run;
       if (run && run.finished) parts = [backAct('Zurück', 'runBackToLast').replace('class="ph-back"', 'class="ph-back wide"'), actTile('Fertig', 'runFinish')];
       else if (!run) parts = [back('Start', 'home'), actTile('Starte Medikamente richten', 'runStart', !buildQueue().length)];
-      else parts = [back('Start', 'home'), here('Medikamente richten'), go2('Bestand', 'overview', tileStyle(sm.rgb))];
+      else parts = [back('Start', 'home'), '<h1 class="ph-title">Medikamente richten</h1>'];
     }
     else if (t === 'overview') parts = [back('Start', 'home'), '<h1 class="ph-title">Bestand</h1>', go2('Bestellen', 'order', tileStyle(orderTileRgb(sm)), countHtml(sm.urgent))];
     else if (t === 'order') parts = [back('Bestand', 'overview'), here('Bestellung', countHtml(sm.urgent), tileStyle(orderTileRgb(sm)))];
@@ -1312,7 +1312,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 12:38';
+  var APP_VERSION = '2026-12-02 12:46';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
