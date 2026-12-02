@@ -1317,7 +1317,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 11:38';
+  var APP_VERSION = '2026-12-02 11:42';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1430,7 +1430,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       rows: state.meds.map(function (m) {
         return {
           substance: m.substance || m.name, brand: m.brand || '', strength: m.strength || '', form: m.form || '',
-          doses: SLOTS.map(function (sl) { var v = m.doses[sl[0]]; return v ? fmt(v) : '0'; }),
+          doses: SLOTS.map(function (sl) { var v = m.doses[sl[0]]; return v ? fmt(v) : '-'; }),
           unit: unitOf(m), hint: m.hint || '', reason: m.effect || ''
         };
       })
