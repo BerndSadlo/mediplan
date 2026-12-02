@@ -1175,13 +1175,26 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<span class="chips"><span class="sub">' + who + 'Stand ' + today() + '</span>' + syncChipHtml() + '</span></div></header>';
   }
   function header() { return ui.tab === 'home' ? homeBar() : pageHead(); }
+  /* Ablaufdatum des GitHub-Tokens: von Hand eingetragen (der API-Header ist im Browser nicht lesbar) */
+  function tokenExpiry() {
+    if (!(syncCfg.enabled && syncCfg.tokenExpires)) return null;
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(syncCfg.tokenExpires); if (!m) return null;
+    var end = new Date(+m[1], +m[2] - 1, +m[3]), t0 = new Date(); t0.setHours(0, 0, 0, 0);
+    return { days: Math.round((end - t0) / 864e5), label: end.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) };
+  }
+  function tokenBanner() {
+    var t = tokenExpiry(); if (!t || t.days > 14) return '';
+    var head = t.days < 0 ? 'Das GitHub-Token ist abgelaufen' : t.days === 0 ? 'Das GitHub-Token läuft heute ab' : 'Das GitHub-Token läuft in ' + t.days + (t.days === 1 ? ' Tag' : ' Tagen') + ' ab';
+    var text = (t.days < 0 ? 'Seit dem ' : 'Ablauf am ') + t.label + '. ' + (t.days < 0 ? 'Die automatische Sicherung funktioniert nicht mehr. ' : '') + 'Neues Token bei GitHub anlegen und unter Einstellungen → Sicherung eintragen.';
+    return '<div class="banner ' + (t.days <= 3 ? 'bad' : 'warn') + '"><div><strong>' + head + '</strong>' + text + '</div><button class="btn" data-act="toBackup">Zur Sicherung</button></div>';
+  }
   function viewHome() {
     var fm = fillModel(), sm = stockModel();
     function tile(cls, tab, rgb, title, cap, sub, alert) {
       return '<button class="tile ' + cls + '" data-act="tab" data-tab="' + tab + '" style="' + tileStyle(rgb) + '">' + (alert ? ALERT_SVG : '') + '<span class="tile-title">' + title + '</span>' +
         (cap ? '<span class="tile-cap">' + cap + '</span>' : '') + (sub ? '<span class="tile-sub">' + sub + '</span>' : '') + '</button>';
     }
-    return '<div class="tiles"><div class="tile-row">' + tile('t-fill', 'fill', fm.rgb, 'Medikamente richten', fm.cap, fm.sub, fm.alert) + tile('t-stock', 'overview', sm.rgb, 'Bestand', sm.cap, sm.sub, sm.alert) + '</div>' +
+    return tokenBanner() + '<div class="tiles"><div class="tile-row">' + tile('t-fill', 'fill', fm.rgb, 'Medikamente richten', fm.cap, fm.sub, fm.alert) + tile('t-stock', 'overview', sm.rgb, 'Bestand', sm.cap, sm.sub, sm.alert) + '</div>' +
       tile('t-plan', 'print', [207, 229, 244], 'Medikationsplan', '', '', false).replace('color:#14201e', 'color:#123f5e') +
       '<button class="tile t-set" data-act="tab" data-tab="settings" style="background:#f3dddb;color:#6a2b28"><span class="tile-title">Einstellungen</span></button></div>';
   }
@@ -1387,7 +1400,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 16:26';
+  var APP_VERSION = '2026-12-02 16:31';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1835,6 +1848,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
         if (pass !== pass2) { showToast('Die beiden Passphrasen stimmen nicht überein'); return; }
       } else { pass = syncCfg.pass; }
       if (syncCfg.repo !== repo) { syncCfg.lastSynced = 0; syncCfg.shaData = null; syncCfg.shaPhotos = null; syncCfg.photosSig = null; }
+      if ((f.token || '').trim() && f.expires == null) syncCfg.tokenExpires = '';   /* neues Token: altes Datum gilt nicht mehr */
       syncCfg.enabled = true; syncCfg.repo = repo; syncCfg.token = token; syncCfg.pass = pass; saveSyncCfg();
       ui.syncForm = {}; Sync.forgetKey(); render();
       Sync.check().then(function () { render(); });
@@ -1848,7 +1862,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     },
     syncOff: function () {
       askConfirm('Verbindung trennen?', 'Token und Passphrase werden von diesem Gerät gelöscht. Die Daten auf GitHub bleiben bestehen.', 'Trennen', true, function () {
-        syncCfg.enabled = false; syncCfg.token = ''; syncCfg.pass = ''; syncCfg.lastSynced = 0; syncCfg.shaData = null; syncCfg.shaPhotos = null; syncCfg.photosSig = null; saveSyncCfg();
+        syncCfg.enabled = false; syncCfg.token = ''; syncCfg.pass = ''; syncCfg.tokenExpires = ''; syncCfg.lastSynced = 0; syncCfg.shaData = null; syncCfg.shaPhotos = null; syncCfg.photosSig = null; saveSyncCfg();
         Sync.reset(); ui.syncForm = {}; render(); showToast('Verbindung getrennt');
       });
     },
@@ -1936,10 +1950,12 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     }
     return '<section class="card stack"><h2>Automatische Sicherung (GitHub)</h2>' +
       '<p class="muted">Nach jeder Änderung wird der Stand verschlüsselt in Dein privates GitHub-Repository geschrieben. Beim Start holt die App den neuesten Stand selbst, wenn er neuer ist als der auf diesem Gerät. Bei Unstimmigkeiten wird nichts überschrieben, sondern gefragt.</p>' +
+      (function () { var t = tokenExpiry(); return t ? '<p class="sub">Token gültig bis ' + t.label + (t.days >= 0 ? ' (noch ' + t.days + (t.days === 1 ? ' Tag' : ' Tage') + ')' : ' (abgelaufen)') + '.</p>' : ''; })() +
       '<div id="syncStatus" class="banner ' + (c.enabled ? syncBannerClass() : 'warn') + '">' + syncStatusInner() + '</div>' + conflictBox +
       '<div class="formgrid">' +
       '<label class="field">Repository<input type="text" data-sync="repo" value="' + esc(f.repo != null ? f.repo : (c.repo || '')) + '" placeholder="besitzer/mediplan-data" autocomplete="off" autocapitalize="off" spellcheck="false"><span class="hint">Privates Repository nur für die Daten, nicht das App-Repository.</span></label>' +
       '<label class="field">Zugriffstoken<input type="password" data-sync="token" value="' + esc(f.token || '') + '" placeholder="' + (c.token ? 'gespeichert (leer = behalten)' : 'github_pat_…') + '" autocomplete="off"><span class="hint">Feingranulares Token, nur für dieses eine Repository.</span></label>' +
+      '<label class="field">Token läuft ab am<input type="date" data-sync="expires" value="' + esc(f.expires != null ? f.expires : (c.tokenExpires || '')) + '"><span class="hint">Das Datum steht bei GitHub unter dem Token. Die App warnt 14 Tage vorher auf der Startseite.</span></label>' +
       '<label class="field">Passphrase (mind. 10 Zeichen)<input type="password" data-sync="pass" value="' + esc(f.pass || '') + '" placeholder="' + (c.pass ? 'gespeichert (leer = behalten)' : 'frei wählbar') + '" autocomplete="new-password"></label>' +
       '<label class="field">Passphrase wiederholen<input type="password" data-sync="pass2" value="' + esc(f.pass2 || '') + '" autocomplete="new-password"><span class="hint">Schützt vor Tippfehlern, die die Sicherung unlesbar machen.</span></label></div>' +
       '<div class="row"><button class="btn primary" data-act="syncConnect">Speichern und verbinden</button>' + (c.enabled ? '<button class="btn" data-act="syncNow">Jetzt abgleichen</button>' : '') + '</div>' +
@@ -2043,6 +2059,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     }
     if (el.hasAttribute('data-draft-check')) { ui.modal.draft[el.getAttribute('data-draft-check')] = el.checked; renderModal(); return; }
     if (el.hasAttribute('data-draft-dose')) { var v = L.parseNum(el.value); ui.modal.draft.doses[el.getAttribute('data-draft-dose')] = isNaN(v) ? 0 : Math.max(0, Math.min(9.5, L.round2(v))); renderModal(); return; }
+    if (el.getAttribute('data-sync') === 'expires') { ui.syncForm.expires = el.value; syncCfg.tokenExpires = el.value; saveSyncCfg(); render(); return; }
     if (el.hasAttribute('data-sync')) { ui.syncForm[el.getAttribute('data-sync')] = el.value; return; }
     if (el.hasAttribute('data-docf')) { var dd = docById(el.getAttribute('data-doc')); if (dd) { dd[el.getAttribute('data-docf')] = el.value.trim(); save(); render(); } return; }
     if (el.hasAttribute('data-ordersel')) { ui.orderDoc = el.value; render(); return; }
