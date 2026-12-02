@@ -62,12 +62,13 @@ p { margin: 0; }
 .ph-back { flex: 0 0 auto; min-width: 104px; padding: 0 18px; border: 1px solid #d0d7d5; background: #fff; color: var(--ink); font-size: 1.2rem; font-weight: 600; gap: 8px; }
 .ph-back.wide { flex: 1 1 0; box-sizing: border-box; border: 0; box-shadow: inset 0 0 0 1px #d0d7d5; padding: 8px 12px; font-size: 2rem; font-weight: 600; letter-spacing: -.01em; gap: 14px; }
 .ph-tile { flex: 1 1 0; box-sizing: border-box; border: 0; font-size: 2rem; font-weight: 600; letter-spacing: -.01em; padding: 8px 12px; text-align: center; }
+.ph-title { flex: 1 1 0; display: flex; align-items: center; justify-content: center; margin: 0; font-size: 2rem; font-weight: 700; letter-spacing: -.01em; color: var(--ink); }
 .ph-tile h1 { font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
 .ph-tile.here { background: #5f6b69; color: #fff; cursor: default; }
 .ph-tile.act { background: var(--accent); color: var(--accent-ink); }
 .ph-tile.act:disabled { background: #9db3b0; color: #fff; cursor: not-allowed; }
 .ph-count { min-width: 40px; height: 40px; padding: 0 8px; border-radius: 20px; background: #fff; color: #14201e; font-size: 1.4rem; font-weight: 700; display: inline-grid; place-items: center; }
-@media (max-width: 640px) { .ph-tile, .ph-back.wide { font-size: 1.4rem; } .ph-back { min-width: 84px; font-size: 1.05rem; } .pagehead { min-height: 64px; } }
+@media (max-width: 640px) { .ph-tile, .ph-back.wide, .ph-title { font-size: 1.4rem; } .ph-back { min-width: 84px; font-size: 1.05rem; } .pagehead { min-height: 64px; } }
 
 /* Startseite: Kacheln */
 #app.is-home { display: flex; flex-direction: column; height: 100%; }
@@ -1097,10 +1098,10 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     if (t === 'fill') {
       normalizeRun(); var run = state.run;
       if (run && run.finished) parts = [backAct('Zurück', 'runBackToLast').replace('class="ph-back"', 'class="ph-back wide"'), actTile('Fertig', 'runFinish')];
-      else if (!run) parts = [back('Start', 'home'), actTile('Befüllung starten', 'runStart', !buildQueue().length), go2('Bestand', 'overview', tileStyle(sm.rgb))];
-      else parts = [back('Start', 'home'), here('Befüllen'), go2('Bestand', 'overview', tileStyle(sm.rgb))];
+      else if (!run) parts = [back('Start', 'home'), actTile('Starte Medikamente richten', 'runStart', !buildQueue().length)];
+      else parts = [back('Start', 'home'), here('Medikamente richten'), go2('Bestand', 'overview', tileStyle(sm.rgb))];
     }
-    else if (t === 'overview') parts = [back('Start', 'home'), here('Bestand'), go2('Bestellen', 'order', tileStyle(orderTileRgb(sm)), countHtml(sm.urgent))];
+    else if (t === 'overview') parts = [back('Start', 'home'), '<h1 class="ph-title">Bestand</h1>', go2('Bestellen', 'order', tileStyle(orderTileRgb(sm)), countHtml(sm.urgent))];
     else if (t === 'order') parts = [back('Bestand', 'overview'), here('Bestellung', countHtml(sm.urgent), tileStyle(orderTileRgb(sm)))];
     else if (t === 'print') parts = [back('Start', 'home'), here('Medikationsplan')];
     else parts = [back('Start', 'home'), here('Einstellungen')];
@@ -1119,7 +1120,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       return '<button class="tile ' + cls + '" data-act="tab" data-tab="' + tab + '" style="' + tileStyle(rgb) + '">' + (alert ? ALERT_SVG : '') + '<span class="tile-title">' + title + '</span>' +
         (cap ? '<span class="tile-cap">' + cap + '</span>' : '') + (sub ? '<span class="tile-sub">' + sub + '</span>' : '') + '</button>';
     }
-    return '<div class="tiles"><div class="tile-row">' + tile('t-fill', 'fill', fm.rgb, 'Befüllen', fm.cap, fm.sub, fm.alert) + tile('t-stock', 'overview', sm.rgb, 'Bestand', sm.cap, sm.sub, sm.alert) + '</div>' +
+    return '<div class="tiles"><div class="tile-row">' + tile('t-fill', 'fill', fm.rgb, 'Medikamente richten', fm.cap, fm.sub, fm.alert) + tile('t-stock', 'overview', sm.rgb, 'Bestand', sm.cap, sm.sub, sm.alert) + '</div>' +
       tile('t-plan', 'print', [207, 229, 244], 'Medikationsplan', '', '', false).replace('color:#14201e', 'color:#123f5e') +
       '<button class="tile t-set" data-act="tab" data-tab="settings" style="background:#f3dddb;color:#6a2b28"><span class="tile-title">Einstellungen</span></button></div>';
   }
@@ -1144,13 +1145,6 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var run = state.run, runCard;
     if (run && !run.finished) {
       runCard = '<div class="card row"><div class="grow"><h2>Durchgang läuft</h2><p class="muted">' + run.days + ' Tage, Präparat ' + Math.min(run.idx + 1, run.queue.length) + ' von ' + run.queue.length + '</p></div><button class="btn primary" data-act="tab" data-tab="fill">Fortsetzen</button></div>';
-    } else {
-      var due = L.nextFillDue(state.lastRun), dueTxt = '';
-      if (due) {
-        var late = due.getTime() < Date.now() - 12 * 36e5 && due.toDateString() !== new Date().toDateString();
-        dueTxt = ' <span class="due' + (late ? ' late' : '') + '">(spätestens am ' + due.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + (late ? ', überfällig' : '') + ')</span>';
-      }
-      runCard = '<div class="card row"><div class="grow"><h2>Nächste Befüllung' + dueTxt + '</h2><p class="muted">' + (state.lastRun ? 'Letzter Durchgang: ' + stamp(state.lastRun.ts) + ' (' + state.lastRun.days + ' Tage)' : 'Noch kein Durchgang protokolliert') + '</p></div><button class="btn primary" data-act="tab" data-tab="fill">Befüllung vorbereiten</button></div>';
     }
     var outlook = L.fillOutlook(state.meds, s, s.defaultDays), outBanner = '';
     if (outlook.length) {
@@ -1163,7 +1157,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
           : nm + ': nach der nächsten Befüllung bleiben ' + fmt(o.rest) + ' Stück (Reichweite ' + Math.floor(o.restDays) + ' Tage).') + '</li>';
       }).join('');
       outBanner = '<div class="banner outlook ' + (short.length ? 'bad' : 'warn') + '"><div class="ol-body"><h3>' + (short.length ? 'Bestand reicht nicht für die nächste Befüllung (' + s.defaultDays + ' Tage)' : 'Nach der nächsten Befüllung wird der Bestand knapp') + '</h3>' +
-        '<ul>' + items + '</ul>' + (dueNote ? '<p>' + dueNote.trim() + '</p>' : '') + '</div><button class="btn" data-act="tab" data-tab="order">Zur Bestellung</button></div>';
+        '<ul>' + items + '</ul>' + (dueNote ? '<p>' + dueNote.trim() + '</p>' : '') + '</div></div>';
     }
     var rows = state.meds.map(function (m, i) { return { m: m, i: i, st: L.status(m, s) }; });
     rows.sort(function (a, b) { return (ORDER[a.st.level] - ORDER[b.st.level]) || (a.i - b.i); });
@@ -1174,7 +1168,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
           '<div class="num" title="Morgens–Mittags–Abends–Nacht">' + notation(m) + '</div><div>' + stockText(m) + '</div><div>' + reachText(m) + '</div><div>' + chip(r.st.level) + '</div>' +
           '<div>' + (L.isTracked(m) ? '<button class="btn sm" data-act="receiveOpen" data-id="' + m.id + '">+ Eingang</button>' : '') + '</div></div>';
       }).join('') + '</div>';
-    out.push(runCard);
+    if (runCard) out.push(runCard);
     if (outBanner) out.push(outBanner);
     out.push('<section class="card"><div class="card-head"><h2>Bestand und Reichweite</h2><span class="sub">Plan = Morgens–Mittags–Abends–Nacht, sortiert nach Dringlichkeit</span></div>' + table + '</section>');
     return out.join('');
@@ -1318,7 +1312,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 11:57';
+  var APP_VERSION = '2026-12-02 12:38';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
