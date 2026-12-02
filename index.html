@@ -127,7 +127,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px 16px 48px; display: flex
 .tr.urgent { border-left-color: var(--bad); }
 .tr.bundle { border-left-color: var(--warn); }
 .tr.stock { grid-template-columns: minmax(150px, 2.2fr) 84px minmax(0, 1.2fr) minmax(96px, 1fr) 128px 108px; }
-.tr.plan { grid-template-columns: minmax(150px, 2.4fr) repeat(4, 62px) minmax(0, 1.3fr) 200px; }
+.tr.plan { grid-template-columns: minmax(150px, 2.4fr) repeat(4, 62px) minmax(0, 1.1fr) minmax(0, 1.1fr) 200px; }
 .tr.plan.head .slotcell { font-size: .7rem; letter-spacing: .02em; }
 .name { font-weight: 700; }
 .sub { color: var(--muted); font-size: .875rem; }
@@ -1259,11 +1259,13 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
 
   /* ---------- Reiter: Medikamente ---------- */
   function viewPlan() {
-    var head = '<div class="tr plan head"><div>Präparat</div>' + SLOTS.map(function (s) { return '<div class="slotcell">' + s[1].replace('Zur ', '') + '</div>'; }).join('') + '<div>Packung</div><div></div></div>';
+    var head = '<div class="tr plan head"><div>Präparat</div>' + SLOTS.map(function (s) { return '<div class="slotcell">' + s[1].replace('Zur ', '') + '</div>'; }).join('') + '<div>Packung</div><div>Bestand</div><div></div></div>';
     var rows = state.meds.map(function (m, i) {
       var cells = SLOTS.map(function (s) { var d = m.doses[s[0]]; return '<div class="slotcell' + (d ? '' : ' zero') + '">' + (d ? fmt(d) : '–') + '</div>'; }).join('');
+      var tot = m.track === false ? null : L.totalStock(m);
+      var bestand = m.track === false ? '<span class="muted">–</span>' : (tot === null ? '<span class="muted">nicht erfasst</span>' : '<span class="num"><b>' + fmt(tot) + '</b> Stück</span>');
       var pack = m.track === false ? '<span class="muted">nicht geführt</span>' : (m.packSize ? '<span class="num">' + fmt(m.packSize) + ' Stück</span>' : '<span class="muted">Größe fehlt</span>');
-      return '<div class="tr plan"><div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub">' + esc(m.effect) + (m.fill === false ? ' · nicht in Befüllung' : '') + '</div></div>' + cells + '<div>' + pack + '</div>' +
+      return '<div class="tr plan"><div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub">' + esc(m.effect) + (m.fill === false ? ' · nicht in Befüllung' : '') + '</div></div>' + cells + '<div>' + pack + '</div><div>' + bestand + '</div>' +
         '<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm quiet" aria-label="nach oben" data-act="medMove" data-id="' + m.id + '" data-d="-1"' + (i === 0 ? ' disabled' : '') + '>▲</button><button class="btn sm quiet" aria-label="nach unten" data-act="medMove" data-id="' + m.id + '" data-d="1"' + (i === state.meds.length - 1 ? ' disabled' : '') + '>▼</button><button class="btn sm" data-act="medEdit" data-id="' + m.id + '">Bearbeiten</button></div></div>';
     }).join('');
     return '<section class="card"><div class="card-head"><h2>Medikamente und Tagesplan</h2><button class="btn primary" data-act="medNew">+ Präparat hinzufügen</button></div><p class="sub" style="margin-bottom:8px">Angaben in Tabletten pro Zeitfenster, ½ = halbe Tablette.</p><div class="table">' + head + rows + '</div></section>';
@@ -1313,7 +1315,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 12:47';
+  var APP_VERSION = '2026-12-02 15:16';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
