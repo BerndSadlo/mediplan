@@ -828,23 +828,28 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       return get(FILE_DATA).then(function (txt) {
         if (txt == null) return true;
         var envl = parseEnvelope(txt);
-        return keyFor(envl.salt, envl.iter || ITER).then(function (key) {
-          return open(subtle, key, envl).then(function () { verifiedId = pid(); return true; }, function () { toConflict(envl.savedAt || 0, local.savedAt || 0, false); return false; });
-        });
+        return passFits(envl).then(function (ok) { if (!ok) toConflict(envl.savedAt || 0, local.savedAt || 0, false); return ok; });
+      });
+    }
+    function passFits(envl) {
+      if (verifiedId === pid()) return Promise.resolve(true);
+      return keyFor(envl.salt, envl.iter || ITER).then(function (key) {
+        return open(subtle, key, envl).then(function () { verifiedId = pid(); return true; }, function () { return false; });
       });
     }
     function doPush(local, retried, force) {
       setStatus('busy', 'Sichere …');
       return (force ? Promise.resolve(true) : verifyPass(local)).then(function (ok) {
         if (!ok) return 'conflict';
-        return doPushInner(local, retried);
+        return doPushInner(local, retried, force);
       });
     }
-    function doPushInner(local, retried) {
+    function doPushInner(local, retried, rekey) {
       return keyFor(ensureSalt(), ITER).then(function (key) {
         var photosJson = JSON.stringify(local.photos || {});
         return sha256hex(subtle, photosJson).then(function (sig) {
-          var needPhotos = sig !== cfg.photosSig && (photosJson !== '{}' || !!cfg.photosSig);
+          /* bei erzwungenem Hochladen (z. B. neue Passphrase) die Fotodatei mit dem neuen Schluessel neu schreiben, sonst bliebe sie unlesbar */
+          var needPhotos = rekey ? (photosJson !== '{}' || !!cfg.shaPhotos) : (sig !== cfg.photosSig && (photosJson !== '{}' || !!cfg.photosSig));
           var photosStep = !needPhotos ? Promise.resolve() : seal(subtle, key, photosJson, cfg.salt, local.savedAt, random).then(function (text) {
             return put(FILE_PHOTOS, text, cfg.shaPhotos, 'Fotos ' + stamp()).then(function (sha) { cfg.shaPhotos = sha; cfg.photosSig = sig; persistMeta(); });
           });
@@ -868,7 +873,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     /* ----- Uebernehmen ----- */
     function toConflict(R, L, passOk) {
       conflict = { remoteAt: R, localAt: L, passOk: passOk };
-      setStatus('conflict', 'Auf GitHub liegt ein anderer Stand als auf diesem Gerät. Bitte entscheiden, welcher gelten soll.');
+      setStatus('conflict', passOk ? 'Auf GitHub liegt ein anderer Stand als auf diesem Gerät. Bitte entscheiden, welcher gelten soll.' : 'Die eingetragene Passphrase passt nicht zur Sicherung auf GitHub. Es wurde nichts überschrieben.');
       return 'conflict';
     }
     function loadRemote(files, envl) {
@@ -913,7 +918,13 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
         return get(FILE_DATA).then(function (txt) {
           if (txt == null) throw err('format', 'Die Sicherungsdatei auf GitHub fehlt.');
           var envl = parseEnvelope(txt), R = envl.savedAt || 0;
-          if (R === L) { cfg.lastSynced = R; persistMeta(); conflict = null; okStatus('Stand ist aktuell.'); return 'ok'; }
+          if (R === L) {
+            /* gleicher Stand: trotzdem pruefen, ob die Passphrase zur Datei passt (sonst faellt ein Passphrase-Wechsel erst beim naechsten Upload auf) */
+            return passFits(envl).then(function (ok) {
+              if (!ok) return toConflict(R, L, false);
+              cfg.lastSynced = R; persistMeta(); conflict = null; okStatus('Stand ist aktuell.'); return 'ok';
+            });
+          }
           var remoteChanged = R !== S, localChanged = L !== S;
           if (remoteChanged && !localChanged) return adoptRemote(files, envl, L);
           if (!remoteChanged && localChanged) return doPush(local, retried);
@@ -1419,7 +1430,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 22:45';
+  var APP_VERSION = '2026-12-02 22:51';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1963,9 +1974,12 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var f = ui.syncForm, c = syncCfg, st = Sync.status(), conf = Sync.conflict();
     var conflictBox = '';
     if (c.enabled && st.state === 'conflict' && conf) {
-      conflictBox = '<div class="banner bad"><div><strong>Zwei verschiedene Stände</strong>Auf diesem Gerät: geändert ' + stamp(conf.localAt) + '. Auf GitHub: geändert ' + stamp(conf.remoteAt) + '.' +
-        (conf.passOk ? '' : '<br><b>Achtung: Die eingetragene Passphrase passt nicht zur Sicherung auf GitHub.</b> Prüfe zuerst die Passphrase, bevor Du den lokalen Stand hochlädst.') + '</div>' +
-        '<div class="row"><button class="btn" data-act="syncPull">GitHub-Stand laden</button><button class="btn" data-act="syncPush">Diesen Stand hochladen</button></div></div>';
+      conflictBox = conf.passOk
+        ? '<div class="banner bad"><div><strong>Zwei verschiedene Stände</strong>Auf diesem Gerät: geändert ' + stamp(conf.localAt) + '. Auf GitHub: geändert ' + stamp(conf.remoteAt) + '.</div>' +
+          '<div class="row"><button class="btn" data-act="syncPull">GitHub-Stand laden</button><button class="btn" data-act="syncPush">Diesen Stand hochladen</button></div></div>'
+        : '<div class="banner bad"><div><strong>Passphrase passt nicht zur Sicherung</strong>Die Sicherung auf GitHub ist mit einer anderen Passphrase verschlüsselt. ' +
+          'Trage entweder die bisherige Passphrase ein und wähle „Speichern und verbinden“. Oder ändere die Passphrase bewusst: Dann wird die Sicherung mit der neuen Passphrase neu verschlüsselt, und alle anderen Geräte brauchen ab dann die neue.</div>' +
+          '<div class="row"><button class="btn" data-act="syncPush">Mit dieser Passphrase neu verschlüsseln und hochladen</button></div></div>';
     }
     return '<section class="card stack"><h2>Automatische Sicherung (GitHub)</h2>' +
       '<p class="muted">Nach jeder Änderung wird der Stand verschlüsselt in Dein privates GitHub-Repository geschrieben. Beim Start holt die App den neuesten Stand selbst, wenn er neuer ist als der auf diesem Gerät. Bei Unstimmigkeiten wird nichts überschrieben, sondern gefragt.</p>' +
