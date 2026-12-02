@@ -246,6 +246,13 @@ textarea { min-height: 120px; resize: vertical; font-family: ui-monospace, SFMon
 details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 details ol { margin: 6px 0 6px 18px; padding: 0; }
 
+.rtiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.rtile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: #fff; color: var(--ink); font: inherit; cursor: pointer; min-height: 72px; }
+.rtile b { font-size: 1.1rem; font-weight: 700; }
+.rtile span { font-size: .95rem; color: var(--muted); }
+.rtile.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.rtile.on span { color: rgba(255,255,255,.88); }
+
 </style>
 </head>
 <body>
@@ -1336,7 +1343,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 15:49';
+  var APP_VERSION = '2026-12-02 16:13';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1378,12 +1385,12 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var nNone = selAll.filter(function (m) { return !medDoc(m); }).length;
     var selTxt = selAll.length + (selAll.length === 1 ? ' Präparat' : ' Präparate') + ', ' + nDoc + ' Verschreiber' + (nNone ? ', ' + nNone + ' ohne Praxis' : '');
     var rs = recipients();
-    var opts = rs.map(function (r) {
+    var opts = '<div class="rtiles" role="group" aria-label="Empfänger (Verschreiber)">' + rs.map(function (r) {
       var n = medsOf(r.id).filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; }).length;
-      return '<option value="' + esc(r.id) + '"' + (r.id === cur.id ? ' selected' : '') + '>' + esc(r.name) + (n ? ' (' + n + ' gewählt)' : '') + '</option>';
-    }).join('');
+      return '<button class="rtile' + (r.id === cur.id ? ' on' : '') + '" data-act="orderDoc" data-id="' + esc(r.id) + '" aria-pressed="' + (r.id === cur.id) + '"><b>' + esc(r.name) + '</b><span>' + n + (n === 1 ? ' Präparat' : ' Präparate') + '</span></button>';
+    }).join('') + '</div>';
     var rinfo = cur.doc ? [cur.doc.email || 'keine E-Mail-Adresse hinterlegt', L.addressLines(recipAddr(cur)).join(', ')].filter(Boolean).join(' \u00b7 ') : 'Keine Praxis zugeordnet. Praxen legst Du unter Einstellungen \u2192 \u00c4rzte an.';
-    var pick = '<label class="field">Empfänger (Verschreiber)<select data-ordersel="1">' + opts + '</select><span class="hint">' + esc(rinfo) + '</span></label>';
+    var pick = opts + '<p class="sub">' + esc(rinfo) + '</p>';
     var out = intro + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst');
     out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste <span class="sub" id="orderCount">(' + selTxt + ')</span></h2><span class="sub">Menge deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
       pick + '<p class="sub">Betreff: ' + esc(subject) + '</p>' +
@@ -1749,6 +1756,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
         ui.orderDoc = null; save(); render();
       });
     },
+    orderDoc: function (d) { ui.orderDoc = d.id; render(); },
     orderMail: function () { /* Link oeffnet das Mailprogramm */ },
     orderShare: function () {
       var items = selectedOrder(); if (!items.length) return;
