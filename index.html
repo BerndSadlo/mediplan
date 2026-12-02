@@ -1336,7 +1336,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 15:43';
+  var APP_VERSION = '2026-12-02 15:49';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1373,6 +1373,10 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       : '<div class="banner info"><div><strong>Aktuell keine Bestellung nötig</strong>Du kannst trotzdem Präparate auswählen.</div></div>';
     var winText = s.mode === 'days' ? 'Reichweite unter ' + s.urgentDays + ' Tagen oder höchstens ' + s.minPieces + ' Stück' : 'höchstens ' + s.minPieces + ' Stück';
     var fenster = s.mode === 'days' ? 'Reichweite unter ' + s.bundleDays + ' Tagen' : 'höchstens ' + s.bundlePieces + ' Stück';
+    var selAll = state.meds.filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; });
+    var nDoc = state.doctors.filter(function (d) { return selAll.some(function (m) { return m.doctorId === d.id; }); }).length;
+    var nNone = selAll.filter(function (m) { return !medDoc(m); }).length;
+    var selTxt = selAll.length + (selAll.length === 1 ? ' Präparat' : ' Präparate') + ', ' + nDoc + ' Verschreiber' + (nNone ? ', ' + nNone + ' ohne Praxis' : '');
     var rs = recipients();
     var opts = rs.map(function (r) {
       var n = medsOf(r.id).filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; }).length;
@@ -1381,7 +1385,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var rinfo = cur.doc ? [cur.doc.email || 'keine E-Mail-Adresse hinterlegt', L.addressLines(recipAddr(cur)).join(', ')].filter(Boolean).join(' \u00b7 ') : 'Keine Praxis zugeordnet. Praxen legst Du unter Einstellungen \u2192 \u00c4rzte an.';
     var pick = '<label class="field">Empfänger (Verschreiber)<select data-ordersel="1">' + opts + '</select><span class="hint">' + esc(rinfo) + '</span></label>';
     var out = intro + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst');
-    out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste (' + items.length + ')</h2><span class="sub">Menge deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
+    out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste <span class="sub" id="orderCount">(' + selTxt + ')</span></h2><span class="sub">Menge deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
       pick + '<p class="sub">Betreff: ' + esc(subject) + '</p>' +
       '<label class="field">Text<textarea readonly id="orderText" rows="' + Math.min(18, items.length + 8) + '">' + esc(text) + '</textarea><span class="hint">Betreff, Einleitung und Gruß (für alle Empfänger) unter Einstellungen \u2192 Allgemein.</span></label>' +
       '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button><button class="btn"' + dis + ' data-act="orderPrint">' + printLabel() + '</button></div>' +
