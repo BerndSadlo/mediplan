@@ -280,6 +280,9 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
 .namerow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 @media (max-width: 640px) { .namerow { flex-direction: column; } }
 
+.stockbtn { font: inherit; color: inherit; text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 4px 10px; margin: -5px 0 -5px -11px; cursor: pointer; min-height: 44px; }
+.stockbtn:active { background: var(--surface-2); }
+
 </style>
 </head>
 <body>
@@ -1294,7 +1297,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       rows.map(function (r) {
         var m = r.m;
         return '<div class="tr stock ' + r.st.level + '"><div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub">' + esc(m.effect) + '</div></div>' +
-          '<div class="num" title="Morgens–Mittags–Abends–Nacht">' + notation(m) + '</div><div>' + stockText(m) + '</div><div>' + reachText(m) + '</div><div>' + chip(r.st.level) + '</div>' +
+          '<div class="num" title="Morgens–Mittags–Abends–Nacht">' + notation(m) + '</div><div>' + (L.isTracked(m) ? '<button type="button" class="stockbtn" data-act="stockFixOpen" data-id="' + m.id + '" aria-label="Bestand korrigieren: ' + esc(m.name) + '">' + stockText(m) + '</button>' : stockText(m)) + '</div><div>' + reachText(m) + '</div><div>' + chip(r.st.level) + '</div>' +
           '<div>' + (L.isTracked(m) ? '<button class="btn sm" data-act="receiveOpen" data-id="' + m.id + '">+ Eingang</button>' : '') + '</div></div>';
       }).join('') + '</div>';
     if (runCard) out.push(runCard);
@@ -1459,7 +1462,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-03 21:35';
+  var APP_VERSION = '2026-12-03 22:32';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
