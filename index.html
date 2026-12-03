@@ -277,6 +277,9 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
 .rtile.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .rtile.on span { color: rgba(255,255,255,.88); }
 
+.namerow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+@media (max-width: 640px) { .namerow { flex-direction: column; } }
+
 </style>
 </head>
 <body>
@@ -1324,9 +1327,9 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       if (m.track !== false) {
         var fix = ' data-act="stockFixOpen" data-id="' + m.id + '" aria-label="Bestand korrigieren: ' + esc(m.name) + '"';
         if (t === null) warn = '<button type="button" class="chip unknown"' + fix + '>○ Bestand nicht erfasst</button>';
-        else if (t < need - 1e-9) warn = '<button type="button" class="chip urgent"' + fix + '>▲ Bestand ' + fmt(t) + ' · Fehlbestand ' + fmt(L.round2(need - t)) + '</button>';
-        else if (L.status(m, state.settings).level === 'ok') warn = '<button type="button" class="chip ok"' + fix + '>● Bestand ' + fmt(t) + ' · ausreichend</button>';
-        else warn = '<button type="button" class="chip bundle"' + fix + '>◆ Bestand ' + fmt(t) + ' · ausreichend</button>';
+        else if (t < need - 1e-9) warn = '<button type="button" class="chip urgent"' + fix + '>▲ Fehlbestand ' + fmt(L.round2(need - t)) + '</button>';
+        else if (L.status(m, state.settings).level === 'ok') warn = '<button type="button" class="chip ok"' + fix + '>● Bestand ' + fmt(t) + '</button>';
+        else warn = '<button type="button" class="chip bundle"' + fix + '>◆ Bestand ' + fmt(t) + '</button>';
       }
       return '<div class="tr" style="grid-template-columns:minmax(180px,2fr) 1fr 1fr 1.6fr;"><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="num">' + fmt(L.dailyDose(m)) + ' pro Tag</div><div class="num"><b>' + L.pieceLabel(need) + '</b></div><div>' + warn + '</div></div>';
     }).join('');
@@ -1364,12 +1367,12 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Präparat ' + (run.idx + 1) + ' von ' + run.queue.length + '</h2><button class="btn sm danger solid" data-act="runAbort">Durchgang abbrechen</button></div>' +
       '<div class="progress" role="group" aria-label="Fortschritt">' + prog + '</div>' +
       '<div class="fillgrid"><div class="stack">' + photo + '</div><div class="stack">' +
-      '<div><div class="pillname">' + esc(med.name) + '</div><div class="muted">' + esc(med.strength) + (med.effect ? ' · ' + esc(med.effect) : '') + '</div>' + (med.note ? '<div class="sub">' + esc(med.note) + '</div>' : '') + '</div>' +
+      '<div class="namerow"><div><div class="pillname">' + esc(med.name) + '</div><div class="muted">' + esc(med.strength) + (med.effect ? ' · ' + esc(med.effect) : '') + '</div>' + (med.note ? '<div class="sub">' + esc(med.note) + '</div>' : '') + '</div>' +
+      (med.track === false ? '' : '<button class="btn" style="min-height:45px;font-size:.83rem;padding:0 14px;flex:none" data-act="stockFixOpen" data-id="' + med.id + '">' + (t === null ? 'Bestand erfassen' : 'Aktueller Bestand: ' + L.pieceLabel(t)) + '</button>') + '</div>' +
       '<div class="slots">' + slots + '</div>' +
       '<div><div class="need">' + L.pieceLabel(need) + '</div><div class="sub num">' + days + ' Tage × ' + fmt(daily) + ' pro Tag</div></div>' + stockLine + status +
       (pl.pieces > 0 ? '<button class="btn primary big" data-act="runConfirm">✓ ' + L.pieceLabel(pl.pieces) + ' verarbeitet' + (pl.missing > 0 ? ' (vorhandener Bestand)' : '') + '</button>' : '<button class="btn primary big" disabled>Kein Bestand vorhanden</button>') +
       '<button class="btn big" style="min-height:60px;font-size:1.1rem" data-act="runCustomToggle" aria-expanded="' + (ui.custom ? 'true' : 'false') + '">Andere Stückzahl</button>' + custom +
-      (med.track === false ? '' : '<button class="btn big" style="min-height:60px;font-size:1.1rem" data-act="stockFixOpen" data-id="' + med.id + '">' + (t === null ? 'Bestand erfassen' : 'Aktueller Bestand: ' + L.pieceLabel(t)) + '</button>') +
       '<div class="row"><button class="btn" data-act="runBack"' + (run.idx === 0 ? ' disabled' : '') + '>← Zurück</button><button class="btn grow" data-act="runSkip">Weiter (überspringen) →</button></div>' +
       '</div></div></section>';
   }
@@ -1456,7 +1459,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-03 21:25';
+  var APP_VERSION = '2026-12-03 21:35';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
