@@ -133,14 +133,34 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px 16px 48px; display: flex
 .sub { color: var(--muted); font-size: .875rem; }
 .slotcell { text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .slotcell.zero { color: var(--line); font-weight: 400; }
-@media (max-width: 760px) {
+/* Hoch- und Querformat: Tabellen bleiben Tabellen, solange es die Breite hergibt (iPad hoch ab ca. 740 px) */
+@media (max-width: 900px) {
+  .tr { gap: 8px 8px; padding-left: 8px; }
+  .tr.stock { grid-template-columns: minmax(110px, 1.5fr) 84px minmax(108px, 1.1fr) 78px 112px 92px; }
+  .tr.stock > div { min-width: 0; }
+  .tr.stock.head { font-size: .62rem; letter-spacing: 0; }
+  .tr.stock .num, .tr.plan .num { white-space: nowrap; }
+  .tr.stock .chip { font-size: .74rem; padding: 3px 8px; gap: 4px; }
+  .tr.plan { grid-template-columns: minmax(100px, 1.6fr) repeat(4, 42px) 62px 62px auto; }
+  .tr.plan.head .slotcell { font-size: .58rem; letter-spacing: 0; }
+  .tr.stock > div:first-child .sub, .tr.plan .sub { white-space: nowrap; }
+  .tr.stock > div:nth-child(3) .sub { white-space: normal; }
+  .tr.stock .btn, .tr.plan .btn { padding-left: 10px; padding-right: 10px; }
+}
+@media (max-width: 640px) {
   .tr.stock { grid-template-columns: 1fr 1fr; }
   .tr.stock.head { display: none; }
-}
-@media (max-width: 860px) {
+  .tr.stock .sub, .tr.plan .sub { white-space: normal; }
   .tr.plan.head { display: none; }
   .tr.plan { grid-template-columns: 1fr repeat(4, 46px); }
   .tr.plan > :nth-child(n+6) { grid-column: 1 / -1; }
+}
+
+/* Bestellung: Auswahl links, Bestellliste rechts (iPad quer) */
+.orderwrap, .orderlist, .orderside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@media (min-width: 1000px) and (orientation: landscape) {
+  .orderwrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 0.78fr); align-items: start; gap: 16px; }
+  .orderside { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; }
 }
 
 /* Befuellung */
@@ -1430,7 +1450,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-02 22:51';
+  var APP_VERSION = '2026-12-03 16:22';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1478,13 +1498,13 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     }).join('') + '</div>';
     var rinfo = cur.doc ? [cur.doc.email || 'keine E-Mail-Adresse hinterlegt', L.addressLines(recipAddr(cur)).join(', ')].filter(Boolean).join(' \u00b7 ') : 'Keine Praxis zugeordnet. Praxen legst Du unter Einstellungen \u2192 \u00c4rzte an.';
     var pick = opts + '<p class="sub">' + esc(rinfo) + '</p>';
-    var out = intro + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst');
+    var out = intro + '<div class="orderwrap"><div class="orderlist">' + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst') + '</div><div class="orderside">';
     out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste <span class="sub" id="orderCount">(' + selTxt + ')</span></h2><span class="sub">Menge deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
       pick + '<p class="sub">Betreff: ' + esc(subject) + '</p>' +
       '<label class="field">Text<textarea readonly id="orderText" rows="' + Math.min(18, items.length + 8) + '">' + esc(text) + '</textarea><span class="hint">Betreff, Einleitung und Gruß (für alle Empfänger) unter Einstellungen \u2192 Allgemein.</span></label>' +
       '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button><button class="btn"' + dis + ' data-act="orderPrint">' + printLabel() + '</button></div>' +
       '<p class="sub">Alternativ zur Mail: „Drucken“ erstellt ein Blatt mit der Empfängeradresse im Kopf (AirPrint). Die Mail wird nicht automatisch gesendet. Du prüfst sie im Mailprogramm und sendest sie selbst. Eingang der Lieferung unter „Bestand“ mit „+ Eingang“ buchen.</p></section>';
-    return out;
+    return out + '</div></div>';
   }
 
   /* ---------- Reiter: Protokoll ---------- */
@@ -1665,7 +1685,18 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var app = document.getElementById('app');
     app.className = ui.tab === 'home' ? 'is-home' : '';
     app.innerHTML = header() + (ui.tab === 'home' ? '<main class="home">' : '<main>') + views[ui.tab]() + '</main>';
+    fitPaper();
   }
+  /* Plan-Vorschau (A4 quer) passt sich der Breite an: im Hochformat verkleinert statt abgeschnitten */
+  function fitPaper() {
+    var wrap = document.querySelector('.paper-wrap'), doc = wrap && wrap.querySelector('.plan-doc');
+    if (!doc) return;
+    doc.style.zoom = '';
+    var avail = wrap.clientWidth - 24, need = doc.offsetWidth;
+    if (need > avail && avail > 0) doc.style.zoom = String(Math.floor(avail / need * 1000) / 1000);
+  }
+  window.addEventListener('resize', fitPaper);
+  window.addEventListener('orientationchange', function () { setTimeout(fitPaper, 150); });
   function go(tab) {
     if (tab === 'plan' || tab === 'log') { ui.tab = 'settings'; ui.sub = tab; } else ui.tab = tab;
     render(); window.scrollTo(0, 0);
