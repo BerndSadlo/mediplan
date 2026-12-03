@@ -1336,7 +1336,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var input = '<input type="text" inputmode="numeric" aria-label="Anzahl Tage" id="runDaysInput" data-field="runDays" value="' + days + '">';
     return '<section class="card stack"><div class="card-head"><h2>Durchgang vorbereiten</h2></div><div class="row"><span style="font-weight:600">Die Behälter werden gefüllt für</span>' +
       stepper('runDays', '', input, false) + '<span style="font-weight:600">Tage</span></div>' +
-      '<div class="table">' + rows + '</div>' +
+      '<div class="table"><div class="tr head" style="grid-template-columns:minmax(180px,2fr) 1fr 1fr 1.6fr;"><div></div><div></div><div></div><div>Bestand / Korrektur</div></div>' + rows + '</div>' +
       (skipped.length ? '<p class="sub">Nicht in der Befüllung: ' + skipped.map(function (m) { return esc(m.name); }).join(', ') + '</p>' : '') + '</section>';
   }
   function viewFillCard() {
