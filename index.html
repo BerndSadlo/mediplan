@@ -294,6 +294,27 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
 .banner.lastshort ul { margin: 0; padding-left: 1.2em; }
 .banner.lastshort .ol-body { flex: 1 1 420px; min-width: 0; }
 
+/* Testmodus: Code einlesen */
+.scanstage { display: none; position: relative; width: 100%; max-width: 760px; background: #000; border-radius: 12px; overflow: hidden; }
+.scanstage.on { display: block; }
+.scanstage video, .scanstage .scan-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.qchip { display: inline-block; padding: 4px 12px; border-radius: 999px; font-weight: 700; font-size: .9rem; }
+.qchip.good { background: var(--good-soft); color: var(--good); }
+.qchip.warn { background: var(--warn-soft); color: var(--warn); }
+.qchip.bad { background: var(--bad-soft); color: var(--bad); }
+.scanmeta { border-collapse: collapse; width: 100%; font-size: .93rem; }
+.scanmeta th, .scanmeta td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.scanmeta th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.scanmeds th, .scanmeds td { padding-right: 8px; }
+.scanhints { margin: 0; padding-left: 20px; color: var(--warn); }
+.scanviews { display: flex; gap: 16px; flex-wrap: wrap; }
+.scanviews figure { margin: 0; flex: 1 1 280px; min-width: 0; }
+.scanviews canvas { width: 100%; max-width: 420px; height: auto; border: 1px solid var(--line); border-radius: 8px; image-rendering: pixelated; background: #fff; }
+.scanviews figcaption { font-size: .85rem; color: var(--muted); margin-top: 4px; }
+.scandet summary { cursor: pointer; font-weight: 600; min-height: 40px; display: flex; align-items: center; }
+.scanraw { white-space: pre-wrap; word-break: break-all; font-size: .8rem; background: var(--surface-2); padding: 10px; border-radius: 8px; margin: 6px 0 0; }
+.scrollx { overflow-x: auto; }
+
 </style>
 </head>
 <body>
@@ -1051,6 +1072,617 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
 
 </script>
 <script>
+/* DMScan: Data-Matrix-Leser (ECC200, quadratische Symbole) fuer den Bundeseinheitlichen Medikationsplan.
+   Reine Funktionen ohne DOM. Browser: window.DMScan, Node: require(). */
+(function (root) {
+  'use strict';
+
+  /* ---------- Symbolgroessen: [Seite, Regionen je Seite, Regionsgroesse, Datenwoerter, Bloecke, ECC je Block] ---------- */
+  var SIZES = [
+    [10, 1, 8, 3, 1, 5], [12, 1, 10, 5, 1, 7], [14, 1, 12, 8, 1, 10], [16, 1, 14, 12, 1, 12], [18, 1, 16, 18, 1, 14],
+    [20, 1, 18, 22, 1, 18], [22, 1, 20, 30, 1, 20], [24, 1, 22, 36, 1, 24], [26, 1, 24, 44, 1, 28],
+    [32, 2, 14, 62, 1, 36], [36, 2, 16, 86, 1, 42], [40, 2, 18, 114, 1, 48], [44, 2, 20, 144, 1, 56], [48, 2, 22, 174, 1, 68],
+    [52, 2, 24, 204, 2, 42], [64, 4, 14, 280, 2, 56], [72, 4, 16, 368, 4, 36], [80, 4, 18, 456, 4, 48], [88, 4, 20, 576, 4, 56],
+    [96, 4, 22, 696, 4, 68], [104, 4, 24, 816, 6, 56], [120, 6, 18, 1050, 6, 68], [132, 6, 20, 1304, 8, 62], [144, 6, 22, 1558, 10, 62]
+  ].map(function (s) { return { N: s[0], reg: s[1], R: s[2], data: s[3], nb: s[4], nec: s[5] }; });
+  function sizeInfo(N) { for (var i = 0; i < SIZES.length; i++) if (SIZES[i].N === N) return SIZES[i]; return null; }
+
+  /* ---------- Galoisfeld GF(256), Polynom 0x12D ---------- */
+  var EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+  (function () {
+    var x = 1, i;
+    for (i = 0; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x12D; }
+    for (i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+  })();
+  function gmul(a, b) { return a && b ? EXP[LOG[a] + LOG[b]] : 0; }
+  function gdiv(a, b) { return a ? EXP[(LOG[a] - LOG[b] + 255) % 255] : 0; }
+
+  /* Reed-Solomon: korrigiert einen Block (Daten + ECC) in place-frei; Rueckgabe {ok, n, block} */
+  function rsCorrect(blk, nec) {
+    var n = blk.length, S = new Array(nec), any = false, i, j, k;
+    for (j = 0; j < nec; j++) {
+      var x = EXP[j + 1], y = 0;
+      for (i = 0; i < n; i++) y = gmul(y, x) ^ blk[i];
+      S[j] = y; if (y) any = true;
+    }
+    if (!any) return { ok: true, n: 0, block: blk };
+    var C = [1], B = [1], L = 0, m = 1, b = 1;
+    for (k = 0; k < nec; k++) {
+      var d = S[k];
+      for (i = 1; i <= L; i++) d ^= gmul(i < C.length ? C[i] : 0, S[k - i]);
+      if (d === 0) { m++; continue; }
+      var coef = gdiv(d, b), T = C.slice();
+      while (C.length < B.length + m) C.push(0);
+      for (i = 0; i < B.length; i++) C[i + m] ^= gmul(coef, B[i]);
+      if (2 * L <= k) { L = k + 1 - L; B = T; b = d; m = 1; } else m++;
+    }
+    if (L === 0 || 2 * L > nec) return { ok: false };
+    var pos = [], p, v, pw, xinv;
+    for (p = 0; p < n; p++) {
+      xinv = EXP[(255 - ((n - 1 - p) % 255)) % 255]; v = 0; pw = 1;
+      for (i = 0; i < C.length; i++) { v ^= gmul(C[i], pw); pw = gmul(pw, xinv); }
+      if (v === 0) pos.push(p);
+    }
+    if (pos.length !== L) return { ok: false };
+    var Om = new Array(nec);
+    for (i = 0; i < nec; i++) { var s = 0; for (j = 0; j < C.length && j <= i; j++) s ^= gmul(C[j], S[i - j]); Om[i] = s; }
+    var out = Uint8Array.from(blk);
+    for (var q = 0; q < pos.length; q++) {
+      p = pos[q]; xinv = EXP[(255 - ((n - 1 - p) % 255)) % 255];
+      var num = 0, den = 0, pwn = 1;
+      for (i = 0; i < nec; i++) { num ^= gmul(Om[i], pwn); pwn = gmul(pwn, xinv); }
+      pwn = 1;
+      for (i = 1; i < C.length; i++) { if (i & 1) den ^= gmul(C[i], pwn); pwn = gmul(pwn, xinv); }
+      if (!den) return { ok: false };
+      out[p] ^= gdiv(num, den);
+    }
+    // Gegenprobe
+    for (j = 0; j < nec; j++) { var xx = EXP[j + 1], yy = 0; for (i = 0; i < n; i++) yy = gmul(yy, xx) ^ out[i]; if (yy) return { ok: false }; }
+    return { ok: true, n: L, block: out };
+  }
+
+  /* ---------- Platzierung der Codewoerter (ISO 16022, Anhang F) ---------- */
+  var placeCache = {};
+  function placement(n) {
+    if (placeCache[n]) return placeCache[n];
+    var nrow = n, ncol = n, arr = new Int32Array(n * n).fill(-1);
+    function module(row, col, ch, bit) {
+      if (row < 0) { row += nrow; col += 4 - ((nrow + 4) % 8); }
+      if (col < 0) { col += ncol; row += 4 - ((ncol + 4) % 8); }
+      arr[row * ncol + col] = (ch - 1) * 8 + bit;
+    }
+    function utah(row, col, ch) {
+      module(row - 2, col - 2, ch, 0); module(row - 2, col - 1, ch, 1); module(row - 1, col - 2, ch, 2); module(row - 1, col - 1, ch, 3);
+      module(row - 1, col, ch, 4); module(row, col - 2, ch, 5); module(row, col - 1, ch, 6); module(row, col, ch, 7);
+    }
+    function c1(ch) { module(nrow - 1, 0, ch, 0); module(nrow - 1, 1, ch, 1); module(nrow - 1, 2, ch, 2); module(0, ncol - 2, ch, 3); module(0, ncol - 1, ch, 4); module(1, ncol - 1, ch, 5); module(2, ncol - 1, ch, 6); module(3, ncol - 1, ch, 7); }
+    function c2(ch) { module(nrow - 3, 0, ch, 0); module(nrow - 2, 0, ch, 1); module(nrow - 1, 0, ch, 2); module(0, ncol - 4, ch, 3); module(0, ncol - 3, ch, 4); module(0, ncol - 2, ch, 5); module(0, ncol - 1, ch, 6); module(1, ncol - 1, ch, 7); }
+    function c3(ch) { module(nrow - 3, 0, ch, 0); module(nrow - 2, 0, ch, 1); module(nrow - 1, 0, ch, 2); module(0, ncol - 2, ch, 3); module(0, ncol - 1, ch, 4); module(1, ncol - 1, ch, 5); module(2, ncol - 1, ch, 6); module(3, ncol - 1, ch, 7); }
+    function c4(ch) { module(nrow - 1, 0, ch, 0); module(nrow - 1, ncol - 1, ch, 1); module(0, ncol - 3, ch, 2); module(0, ncol - 2, ch, 3); module(0, ncol - 1, ch, 4); module(1, ncol - 3, ch, 5); module(1, ncol - 2, ch, 6); module(1, ncol - 1, ch, 7); }
+    var ch = 1, row = 4, col = 0;
+    for (;;) {
+      if (row === nrow && col === 0) { c1(ch); ch++; }
+      if (row === nrow - 2 && col === 0 && ncol % 4) { c2(ch); ch++; }
+      if (row === nrow - 2 && col === 0 && ncol % 8 === 4) { c3(ch); ch++; }
+      if (row === nrow + 4 && col === 2 && !(ncol % 8)) { c4(ch); ch++; }
+      for (;;) {
+        if (row >= 0 && row < nrow && col >= 0 && col < ncol && arr[row * ncol + col] < 0) { utah(row, col, ch); ch++; }
+        row -= 2; col += 2;
+        if (!(row >= 0 && col < ncol)) break;
+      }
+      row += 1; col += 3;
+      for (;;) {
+        if (row >= 0 && row < nrow && col >= 0 && col < ncol && arr[row * ncol + col] < 0) { utah(row, col, ch); ch++; }
+        row += 2; col -= 2;
+        if (!(row < nrow && col >= 0)) break;
+      }
+      row += 3; col += 1;
+      if (!(row < nrow || col < ncol)) break;
+    }
+    return (placeCache[n] = { idx: arr, count: ch - 1 });
+  }
+
+  /* ---------- Module (N*N, 1 = dunkel) -> Codewoerter -> Nutzdaten ---------- */
+  function decodeModules(bits, N) {
+    var si = sizeInfo(N); if (!si) return { ok: false, reason: 'size' };
+    var R = si.R, reg = si.reg, n = N - 2 * reg, pm = placement(n), total = si.data + si.nec * si.nb;
+    if (pm.count !== total) return { ok: false, reason: 'table' };
+    var cw = new Uint8Array(total), i, j, r, c;
+    for (i = 0; i < reg; i++) for (j = 0; j < reg; j++) for (r = 0; r < R; r++) for (c = 0; c < R; c++) {
+      var code = pm.idx[(i * R + r) * n + j * R + c];
+      if (code >= 0 && bits[(1 + i * (R + 2) + r) * N + 1 + j * (R + 2) + c]) cw[code >> 3] |= 128 >> (code & 7);
+    }
+    var nb = si.nb, nec = si.nec, data = new Uint8Array(si.data), errs = [], tot = 0, mx = 0;
+    for (var k = 0; k < nb; k++) {
+      var blk = [], dpos = [], t;
+      for (t = k; t < si.data; t += nb) { blk.push(cw[t]); dpos.push(t); }
+      var nd = blk.length;
+      for (t = k; t < nec * nb; t += nb) blk.push(cw[si.data + t]);
+      var res = rsCorrect(blk, nec);
+      if (!res.ok) return { ok: false, reason: 'rs', block: k, errs: errs };
+      errs.push(res.n); tot += res.n; if (res.n > mx) mx = res.n;
+      for (t = 0; t < nd; t++) data[dpos[t]] = res.block[t];
+    }
+    return { ok: true, data: data, errs: errs, errTotal: tot, errMax: mx, capacity: Math.floor(nec / 2), nec: nec, blocks: nb };
+  }
+
+  /* ---------- Nutzdaten -> Text (ASCII, C40, Text, X12, EDIFACT, Base256) ---------- */
+  var LATIN9 = { 0xA4: '€', 0xA6: 'Š', 0xA8: 'š', 0xB4: 'Ž', 0xB8: 'ž', 0xBC: 'Œ', 0xBD: 'œ', 0xBE: 'Ÿ' };
+  function latin9(bytes) { var s = ''; for (var i = 0; i < bytes.length; i++) { var b = bytes[i]; s += LATIN9[b] || String.fromCharCode(b); } return s; }
+  var S2 = '!"#$%&\'()*+,-./:;<=>?@[\\]^_';
+  function decodeStream(cw) {
+    var out = '', i = 0, mode = 'ascii', segs = [], shift = 0, up = false;
+    function c40char(u, m) {
+      if (shift === 0) {
+        if (u === 3) return ' ';
+        if (u >= 4 && u <= 13) return String(u - 4);
+        if (u >= 14 && u <= 39) return String.fromCharCode((m === 'c40' ? 65 : 97) + u - 14);
+      } else if (shift === 1) return String.fromCharCode(u);
+      else if (shift === 2) {
+        if (u < S2.length) return S2[u];
+        if (u === 27) return '';
+        if (u === 30) { up = true; return ''; }
+      } else if (shift === 3) {
+        if (m === 'c40') return u <= 26 ? String.fromCharCode(96 + u) : String.fromCharCode(123 + u - 27);
+        return u === 0 ? '`' : (u <= 26 ? String.fromCharCode(64 + u) : String.fromCharCode(123 + u - 27));
+      }
+      return '';
+    }
+    function unrand(v, p) { return (v - ((149 * p) % 255 + 1) + 256 * 2) % 256; }
+    while (i < cw.length) {
+      var c = cw[i];
+      if (mode === 'ascii') {
+        i++;
+        if (c === 129) { segs.push('PAD'); break; }
+        if (c >= 1 && c <= 128) out += String.fromCharCode(c - 1);
+        else if (c >= 130 && c <= 229) out += ('0' + (c - 130)).slice(-2);
+        else if (c === 230) { mode = 'c40'; shift = 0; up = false; segs.push('C40'); }
+        else if (c === 239) { mode = 'text'; shift = 0; up = false; segs.push('TEXT'); }
+        else if (c === 238) { mode = 'x12'; segs.push('X12'); }
+        else if (c === 240) { mode = 'edifact'; segs.push('EDIFACT'); }
+        else if (c === 231) { mode = 'b256'; segs.push('B256'); }
+        else if (c === 235) { out += String.fromCharCode((cw[i] || 0) - 1 + 128); i++; }
+      } else if (mode === 'c40' || mode === 'text') {
+        if (c === 254) { mode = 'ascii'; i++; continue; }
+        if (i + 1 >= cw.length) break;
+        var v = cw[i] * 256 + cw[i + 1] - 1; i += 2;
+        var us = [Math.floor(v / 1600), Math.floor(v / 40) % 40, v % 40];
+        for (var t = 0; t < 3; t++) {
+          var u = us[t];
+          if (shift === 0 && u < 3) { shift = u + 1; continue; }
+          var ch = c40char(u, mode);
+          if (up && ch) { ch = String.fromCharCode(ch.charCodeAt(0) + 128); up = false; }
+          out += ch; shift = 0;
+        }
+      } else if (mode === 'x12') {
+        if (c === 254) { mode = 'ascii'; i++; continue; }
+        if (i + 1 >= cw.length) break;
+        var vx = cw[i] * 256 + cw[i + 1] - 1; i += 2;
+        var ux = [Math.floor(vx / 1600), Math.floor(vx / 40) % 40, vx % 40];
+        for (var tx = 0; tx < 3; tx++) {
+          var q = ux[tx];
+          out += q === 0 ? '\r' : q === 1 ? '*' : q === 2 ? '>' : q === 3 ? ' ' : q <= 13 ? String(q - 4) : String.fromCharCode(65 + q - 14);
+        }
+      } else if (mode === 'edifact') {
+        var bits = '';
+        for (var e = 0; e < 3; e++) bits += ('00000000' + (cw[i + e] || 0).toString(2)).slice(-8);
+        i += 3;
+        var fin = false;
+        for (var k = 0; k < 24; k += 6) {
+          var ev = parseInt(bits.substr(k, 6), 2);
+          if (ev === 31) { fin = true; break; }
+          out += String.fromCharCode(ev >= 32 ? ev : ev + 64);
+        }
+        if (fin) mode = 'ascii';
+      } else if (mode === 'b256') {
+        var d1 = unrand(cw[i], i + 1); i++;
+        var len;
+        if (d1 === 0) len = cw.length - i;
+        else if (d1 < 250) len = d1;
+        else { var d2 = unrand(cw[i], i + 1); i++; len = (d1 - 249) * 250 + d2; }
+        var bs = [];
+        for (var z = 0; z < len && i < cw.length; z++, i++) bs.push(unrand(cw[i], i + 1));
+        out += latin9(bs); mode = 'ascii';
+      }
+    }
+    return { text: out, segs: segs };
+  }
+
+  /* ---------- BMP-XML (Bundeseinheitlicher Medikationsplan) ---------- */
+  function unent(s) { return s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'); }
+  function parseXml(text) {
+    var re = /<(\/?)([A-Za-z][A-Za-z0-9]*)((?:\s+[A-Za-z0-9_:.-]+\s*=\s*"[^"]*")*)\s*(\/?)>/g, m, stack = [], root = null;
+    while ((m = re.exec(text))) {
+      if (m[1]) { stack.pop(); continue; }
+      var node = { tag: m[2], attrs: {}, kids: [] }, ar = /([A-Za-z0-9_:.-]+)\s*=\s*"([^"]*)"/g, a;
+      while ((a = ar.exec(m[3]))) node.attrs[a[1]] = unent(a[2]);
+      if (stack.length) stack[stack.length - 1].kids.push(node); else if (!root) root = node;
+      if (!m[4]) stack.push(node);
+    }
+    return root;
+  }
+  function parseBMP(text) {
+    var i = text.indexOf('<MP'), j = text.lastIndexOf('</MP>');
+    if (i < 0 || j < 0) return null;
+    var root = parseXml(text.slice(i, j + 5)); if (!root || root.tag !== 'MP') return null;
+    var plan = { version: root.attrs.v || '', id: root.attrs.U || '', lang: root.attrs.l || '', patient: {}, author: {}, sections: [], attrs: root.attrs };
+    root.kids.forEach(function (k) {
+      if (k.tag === 'P') plan.patient = k.attrs;
+      else if (k.tag === 'A') plan.author = k.attrs;
+      else if (k.tag === 'S') {
+        plan.sections.push({ code: k.attrs.c || '', title: k.attrs.t || '', meds: k.kids.filter(function (x) { return x.tag === 'M'; }).map(function (x) {
+          return { attrs: x.attrs, substances: x.kids.filter(function (w) { return w.tag === 'W'; }).map(function (w) { return w.attrs; }) };
+        }) });
+      }
+    });
+    return plan;
+  }
+
+  /* ---------- Struktur (Finder/Timing) der Symbole ---------- */
+  var patCache = {};
+  function pattern(N) {
+    if (patCache[N]) return patCache[N];
+    var si = sizeInfo(N), R = si.R + 2, E = new Int8Array(N * N), all = [], border = [], r, c;
+    for (r = 0; r < N; r++) for (c = 0; c < N; c++) {
+      var lr = r % R, lc = c % R, e;
+      if (lc === 0 || lr === R - 1) e = 1;
+      else if (lr === 0) e = (lc % 2 === 0) ? 1 : 0;
+      else if (lc === R - 1) e = (lr % 2 === 1) ? 1 : 0;
+      else e = -1;
+      E[r * N + c] = e;
+      if (e >= 0) { all.push(r * N + c); if (r === 0 || c === 0 || r === N - 1 || c === N - 1) border.push(r * N + c); }
+    }
+    return (patCache[N] = { E: E, all: Int32Array.from(all), border: Int32Array.from(border), R: R, N: N, si: si });
+  }
+
+  /* ---------- Bildverarbeitung ---------- */
+  function toGray(d, W, H) {
+    var G = new Uint8Array(W * H), n = W * H;
+    for (var i = 0, p = 0; i < n; i++, p += 4) G[i] = (d[p] * 77 + d[p + 1] * 151 + d[p + 2] * 28) >> 8;
+    return G;
+  }
+  function downscale(G, W, H, f) {
+    if (f <= 1) return { G: G, W: W, H: H };
+    var w = Math.floor(W / f), h = Math.floor(H / f), out = new Uint8Array(w * h), area = f * f;
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var s = 0, base = y * f * W + x * f;
+      for (var yy = 0; yy < f; yy++) { var o = base + yy * W; for (var xx = 0; xx < f; xx++) s += G[o + xx]; }
+      out[y * w + x] = (s / area + 0.5) | 0;
+    }
+    return { G: out, W: w, H: h };
+  }
+  function boxMean(G, W, H, k) {
+    var half = k >> 1, tmp = new Uint32Array(W * H), out = new Uint8Array(W * H), x, y;
+    for (y = 0; y < H; y++) {
+      var s = 0, o = y * W;
+      for (x = 0; x < Math.min(half, W); x++) s += G[o + x];
+      for (x = 0; x < W; x++) {
+        if (x + half < W) s += G[o + x + half];
+        if (x - half - 1 >= 0) s -= G[o + x - half - 1];
+        tmp[o + x] = s;
+      }
+    }
+    for (x = 0; x < W; x++) {
+      var t = 0;
+      for (y = 0; y < Math.min(half, H); y++) t += tmp[y * W + x];
+      for (y = 0; y < H; y++) {
+        if (y + half < H) t += tmp[(y + half) * W + x];
+        if (y - half - 1 >= 0) t -= tmp[(y - half - 1) * W + x];
+        var cx0 = Math.max(0, x - half), cx1 = Math.min(W - 1, x + half), cy0 = Math.max(0, y - half), cy1 = Math.min(H - 1, y + half);
+        out[y * W + x] = (t / ((cx1 - cx0 + 1) * (cy1 - cy0 + 1)) + 0.5) | 0;
+      }
+    }
+    return out;
+  }
+  /* 8er-Nachbarschaft, Zweipass mit Union-Find; Statistik je Wurzel in Feldern */
+  function ccl(dark, W, H) {
+    var labels = new Int32Array(W * H), parent = new Int32Array((W * H >> 1) + 4), next = 1, x, y;
+    function find(a) { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; }
+    function union(a, b) { a = find(a); b = find(b); if (a !== b) { if (a < b) parent[b] = a; else parent[a] = b; } }
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      var i = y * W + x; if (!dark[i]) continue;
+      var l = 0, n;
+      if (x > 0 && (n = labels[i - 1])) l = n;
+      if (y > 0) {
+        if ((n = labels[i - W])) { if (l) union(l, n); else l = n; }
+        if (x > 0 && (n = labels[i - W - 1])) { if (l) union(l, n); else l = n; }
+        if (x < W - 1 && (n = labels[i - W + 1])) { if (l) union(l, n); else l = n; }
+      }
+      if (!l) { l = next; parent[next] = next; next++; }
+      labels[i] = l;
+    }
+    var area = new Int32Array(next), x0 = new Int32Array(next).fill(1e9), x1 = new Int32Array(next).fill(-1), y0 = new Int32Array(next).fill(1e9), y1 = new Int32Array(next).fill(-1);
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      var j = y * W + x, lb = labels[j]; if (!lb) continue;
+      var r = find(lb); labels[j] = r; area[r]++;
+      if (x < x0[r]) x0[r] = x; if (x > x1[r]) x1[r] = x; if (y < y0[r]) y0[r] = y; if (y > y1[r]) y1[r] = y;
+    }
+    var stats = {};
+    for (var q = 1; q < next; q++) if (area[q] > 0) stats[q] = { area: area[q], x0: x0[q], x1: x1[q], y0: y0[q], y1: y1[q] };
+    return { labels: labels, stats: stats };
+  }
+  function hullOf(pts) {
+    pts = pts.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
+    var lo = [], up = [], i;
+    for (i = 0; i < pts.length; i++) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], pts[i]) <= 0) lo.pop(); lo.push(pts[i]); }
+    for (i = pts.length - 1; i >= 0; i--) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], pts[i]) <= 0) up.pop(); up.push(pts[i]); }
+    lo.pop(); up.pop(); return lo.concat(up);
+  }
+  function minAreaRect(hull) {
+    var best = null, n = hull.length;
+    for (var i = 0; i < n; i++) {
+      var a = hull[i], b = hull[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy); if (!len) continue;
+      var ux = dx / len, uy = dy / len, vx = -uy, vy = ux, mnU = 1e18, mxU = -1e18, mnV = 1e18, mxV = -1e18;
+      for (var j = 0; j < n; j++) {
+        var pu = hull[j][0] * ux + hull[j][1] * uy, pv = hull[j][0] * vx + hull[j][1] * vy;
+        if (pu < mnU) mnU = pu; if (pu > mxU) mxU = pu; if (pv < mnV) mnV = pv; if (pv > mxV) mxV = pv;
+      }
+      var area = (mxU - mnU) * (mxV - mnV);
+      if (!best || area < best.area) best = { area: area, w: mxU - mnU, h: mxV - mnV, ux: ux, uy: uy, vx: vx, vy: vy, mnU: mnU, mxU: mxU, mnV: mnV, mxV: mxV };
+    }
+    if (!best) return null;
+    function pt(u, v) { return [u * best.ux + v * best.vx, u * best.uy + v * best.vy]; }
+    best.corners = [pt(best.mnU, best.mnV), pt(best.mxU, best.mnV), pt(best.mxU, best.mxV), pt(best.mnU, best.mxV)];
+    return best;
+  }
+  /* Gerade durch Punkte (totale kleinste Quadrate): {px,py,dx,dy} */
+  function fitLine(pts) {
+    var n = pts.length, mx = 0, my = 0, i;
+    for (i = 0; i < n; i++) { mx += pts[i][0]; my += pts[i][1]; }
+    mx /= n; my /= n;
+    var sxx = 0, sxy = 0, syy = 0;
+    for (i = 0; i < n; i++) { var dx = pts[i][0] - mx, dy = pts[i][1] - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+    var th = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    return { px: mx, py: my, dx: Math.cos(th), dy: Math.sin(th) };
+  }
+  function lineDist(L, p) { return (p[0] - L.px) * -L.dy + (p[1] - L.py) * L.dx; }
+  function intersect(A, B) {
+    var det = A.dx * -B.dy - A.dy * -B.dx;
+    if (Math.abs(det) < 1e-9) return null;
+    var rx = B.px - A.px, ry = B.py - A.py, t = (rx * -B.dy - ry * -B.dx) / det;
+    return [A.px + t * A.dx, A.py + t * A.dy];
+  }
+
+  /* Kandidaten (Vierecke) im Graubild finden */
+  function findQuads(G, W, H, maxCand) {
+    var k = Math.max(15, ((Math.min(W, H) / 10) | 0) | 1), mean = boxMean(G, W, H, k), dark = new Uint8Array(W * H), i;
+    for (i = 0; i < W * H; i++) dark[i] = (G[i] < mean[i] * 0.92 - 4) ? 1 : 0;
+    var cc = ccl(dark, W, H), cands = [];
+    for (var key in cc.stats) {
+      var s = cc.stats[key], bw = s.x1 - s.x0 + 1, bh = s.y1 - s.y0 + 1;
+      if (bw < 24 || bh < 24 || s.area < 300) continue;
+      if (Math.max(bw, bh) / Math.min(bw, bh) > 1.7) continue;
+      var fill = s.area / (bw * bh);
+      if (fill < 0.15 || fill > 0.95) continue;
+      cands.push({ id: +key, s: s, bw: bw, bh: bh });
+    }
+    cands.sort(function (a, b) { return b.s.area - a.s.area; });
+    var quads = [];
+    for (var ci = 0; ci < Math.min(cands.length, maxCand + 3) && quads.length < maxCand; ci++) {
+      var cd = cands[ci], lab = cc.labels, ext = [], bd = [];
+      for (var y = cd.s.y0; y <= cd.s.y1; y++) {
+        var left = -1, right = -1;
+        for (var x = cd.s.x0; x <= cd.s.x1; x++) {
+          var j = y * W + x; if (lab[j] !== cd.id) continue;
+          if (left < 0) left = x; right = x;
+          if (x === 0 || y === 0 || x === W - 1 || y === H - 1 || lab[j - 1] !== cd.id || lab[j + 1] !== cd.id || lab[j - W] !== cd.id || lab[j + W] !== cd.id) bd.push([x, y]);
+        }
+        if (left >= 0) { ext.push([left, y]); ext.push([right, y]); }
+      }
+      for (var x2 = cd.s.x0; x2 <= cd.s.x1; x2++) {
+        var top = -1, bot = -1;
+        for (var y2 = cd.s.y0; y2 <= cd.s.y1; y2++) { if (lab[y2 * W + x2] === cd.id) { if (top < 0) top = y2; bot = y2; } }
+        if (top >= 0) { ext.push([x2, top]); ext.push([x2, bot]); }
+      }
+      var rect = minAreaRect(hullOf(ext)); if (!rect) continue;
+      var sMin = Math.min(rect.w, rect.h), sMax = Math.max(rect.w, rect.h);
+      if (sMin < 24 || sMax / sMin > 1.45) continue;
+      var dens = cd.s.area / rect.area; if (dens < 0.2 || dens > 0.85) continue;
+      var q = refineQuad(rect, bd); if (q) quads.push({ pts: q, rect: rect, area: cd.s.area, dens: dens });
+    }
+    return quads;
+  }
+  /* Seitengeraden an den aeusseren Randpunkten anpassen, Ecken = Schnittpunkte */
+  function refineQuad(rect, bd) {
+    var C = rect.corners, cx = (C[0][0] + C[1][0] + C[2][0] + C[3][0]) / 4, cy = (C[0][1] + C[1][1] + C[2][1] + C[3][1]) / 4, lines = [];
+    for (var s = 0; s < 4; s++) {
+      var A = C[s], B = C[(s + 1) % 4], len = Math.hypot(B[0] - A[0], B[1] - A[1]), ux = (B[0] - A[0]) / len, uy = (B[1] - A[1]) / len;
+      var nx = -uy, ny = ux; if ((A[0] - cx) * nx + (A[1] - cy) * ny < 0) { nx = -nx; ny = -ny; }
+      var nbin = Math.max(20, Math.min(300, (len / 2) | 0)), best = new Array(nbin).fill(null), bestD = new Array(nbin).fill(-1e9);
+      for (var i = 0; i < bd.length; i++) {
+        var p = bd[i], t = (p[0] - A[0]) * ux + (p[1] - A[1]) * uy;
+        if (t < 0.04 * len || t > 0.96 * len) continue;
+        var d = (p[0] - A[0]) * nx + (p[1] - A[1]) * ny;
+        if (d < -0.08 * len || d > 0.03 * len) continue;
+        var bi = Math.min(nbin - 1, (t / len * nbin) | 0);
+        if (d > bestD[bi]) { bestD[bi] = d; best[bi] = p; }
+      }
+      var pts = best.filter(function (v) { return v; });
+      if (pts.length < 12) return null;
+      var ds = pts.map(function (p) { return (p[0] - A[0]) * nx + (p[1] - A[1]) * ny; }).sort(function (a, b) { return b - a; });
+      var cut = ds[Math.floor(ds.length * 0.4)], sel = pts.filter(function (p) { return (p[0] - A[0]) * nx + (p[1] - A[1]) * ny >= cut; });
+      if (sel.length < 6) sel = pts;
+      var L = fitLine(sel), tol = Math.max(1.0, len * 0.0035);
+      for (var it = 0; it < 4; it++) {
+        var inl = pts.filter(function (p) { return Math.abs(lineDist(L, p)) <= tol; });
+        if (inl.length < 6) break;
+        L = fitLine(inl);
+      }
+      lines.push(L);
+    }
+    var q = [];
+    for (var c = 0; c < 4; c++) { var P = intersect(lines[(c + 3) % 4], lines[c]); if (!P) return null; q.push(P); }
+    // q[c] = Schnitt von Seite c-1 und c = Ecke C[c]
+    return q;
+  }
+
+  /* ---------- Abtastung ---------- */
+  function homography(q, N) {
+    // Einheitsquadrat -> Viereck q (TL,TR,BR,BL), Skalierung auf Moduleinheiten
+    var x0 = q[0][0], y0 = q[0][1], x1 = q[1][0], y1 = q[1][1], x2 = q[2][0], y2 = q[2][1], x3 = q[3][0], y3 = q[3][1];
+    var dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+    var g, h, den = dx1 * dy2 - dy1 * dx2;
+    if (Math.abs(dx3) < 1e-12 && Math.abs(dy3) < 1e-12) { g = 0; h = 0; } else { g = (dx3 * dy2 - dy3 * dx2) / den; h = (dx1 * dy3 - dy1 * dx3) / den; }
+    var a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, c = x0, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3, f = y0, inv = 1 / N;
+    return function (mx, my, out) {
+      var u = mx * inv, v = my * inv, w = g * u + h * v + 1;
+      out[0] = (a * u + b * v + c) / w; out[1] = (d * u + e * v + f) / w;
+    };
+  }
+  function bil(G, W, H, x, y) {
+    if (x < 0) x = 0; else if (x > W - 1.001) x = W - 1.001;
+    if (y < 0) y = 0; else if (y > H - 1.001) y = H - 1.001;
+    var ix = x | 0, iy = y | 0, fx = x - ix, fy = y - iy, o = iy * W + ix;
+    return (G[o] * (1 - fx) + G[o + 1] * fx) * (1 - fy) + (G[o + W] * (1 - fx) + G[o + W + 1] * fx) * fy;
+  }
+  /* Gesamtguete einer Ausrichtung: mittlere weiche Uebereinstimmung mit dem Finder-/Timing-Muster */
+  function evalQuad(img, q, pat, idxList) {
+    var N = pat.N, map = homography(q, N), pt = [0, 0], list = idxList || pat.all, n = list.length, vals = new Float32Array(n);
+    var dm = 0, dc = 0, lm = 0, lc = 0, i;
+    for (i = 0; i < n; i++) {
+      var idx = list[i], r = (idx / N) | 0, c = idx - r * N;
+      map(c + 0.5, r + 0.5, pt);
+      var v = bil(img.G, img.W, img.H, pt[0], pt[1]); vals[i] = v;
+      if (pat.E[idx] === 1) { dm += v; dc++; } else { lm += v; lc++; }
+    }
+    if (!dc || !lc) return { score: -1, contrast: 0 };
+    dm /= dc; lm /= lc;
+    var contrast = lm - dm; if (contrast < 15) return { score: -1, contrast: contrast };
+    var thr = (dm + lm) / 2, half = contrast / 2, s = 0, agree = 0;
+    for (i = 0; i < n; i++) {
+      var dark = pat.E[list[i]] === 1, z = (dark ? (thr - vals[i]) : (vals[i] - thr)) / half;
+      s += z > 1 ? 1 : z < -1 ? -1 : z;
+      if (z > 0) agree++;
+    }
+    return { score: s / n, contrast: contrast, agree: agree / n, thr: thr, dm: dm, lm: lm };
+  }
+  function descend(img, q, pat, modPx) {
+    var best = evalQuad(img, q, pat).score, dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]];
+    q = q.map(function (p) { return [p[0], p[1]]; });
+    for (var step = modPx * 0.6; step >= modPx * 0.03; step *= 0.5) {
+      var improved = true, iter = 0;
+      while (improved && iter < 14) {
+        improved = false; iter++;
+        for (var c = 0; c < 4; c++) for (var d = 0; d < dirs.length; d++) {
+          var old = q[c], cand = [old[0] + dirs[d][0] * step, old[1] + dirs[d][1] * step];
+          q[c] = cand; var s = evalQuad(img, q, pat).score;
+          if (s > best + 1e-5) { best = s; improved = true; } else q[c] = old;
+        }
+      }
+    }
+    return { q: q, score: best };
+  }
+  /* Abtastwerte aller Module (Mittel aus 5 Punkten), danach Binarisierung je Region ueber das Finder-Muster */
+  function sampleBits(img, q, pat, thrShift, fivePoint) {
+    var N = pat.N, map = homography(q, N), pt = [0, 0], V = new Float32Array(N * N), r, c;
+    var offs = fivePoint ? [[0, 0], [-0.22, 0], [0.22, 0], [0, -0.22], [0, 0.22]] : [[0, 0]];
+    for (r = 0; r < N; r++) for (c = 0; c < N; c++) {
+      var s = 0;
+      for (var o = 0; o < offs.length; o++) { map(c + 0.5 + offs[o][0], r + 0.5 + offs[o][1], pt); s += bil(img.G, img.W, img.H, pt[0], pt[1]); }
+      V[r * N + c] = s / offs.length;
+    }
+    var R = pat.R, reg = pat.si.reg, gD = 0, gDc = 0, gL = 0, gLc = 0, idx;
+    for (var i = 0; i < pat.all.length; i++) { idx = pat.all[i]; if (pat.E[idx] === 1) { gD += V[idx]; gDc++; } else { gL += V[idx]; gLc++; } }
+    gD /= gDc; gL /= gLc;
+    var gContrast = gL - gD, gThr = (gD + gL) / 2 + (thrShift || 0) * gContrast;
+    var thrR = new Float32Array(reg * reg), ri, rj;
+    for (ri = 0; ri < reg; ri++) for (rj = 0; rj < reg; rj++) {
+      var d = 0, dc = 0, l = 0, lc = 0;
+      for (var rr = 0; rr < R; rr++) for (var cc = 0; cc < R; cc++) {
+        idx = (ri * R + rr) * N + rj * R + cc;
+        if (pat.E[idx] === 1) { d += V[idx]; dc++; } else if (pat.E[idx] === 0) { l += V[idx]; lc++; }
+      }
+      var t = gThr;
+      if (dc && lc) { var rc = l / lc - d / dc; if (rc > 0.6 * gContrast) t = (d / dc + l / lc) / 2 + (thrShift || 0) * rc; }
+      thrR[ri * reg + rj] = t;
+    }
+    var bits = new Uint8Array(N * N), unsure = 0, amb = 0.15 * gContrast;
+    for (r = 0; r < N; r++) for (c = 0; c < N; c++) {
+      var th = thrR[((r / R) | 0) * reg + ((c / R) | 0)], v = V[r * N + c];
+      bits[r * N + c] = v < th ? 1 : 0;
+      if (pat.E[r * N + c] < 0 && Math.abs(v - th) < amb) unsure++;
+    }
+    var dataN = 0; for (var k = 0; k < N * N; k++) if (pat.E[k] < 0) dataN++;
+    return { bits: bits, contrast: gContrast, unsure: unsure / dataN };
+  }
+
+  /* ---------- Hauptfunktion ---------- */
+  function decodeQuad(img, quad, info) {
+    // Ausrichtung (4 Drehungen) und Groesse bestimmen
+    var combos = [], rot, si, side = (Math.hypot(quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]) + Math.hypot(quad[2][0] - quad[1][0], quad[2][1] - quad[1][1]) +
+      Math.hypot(quad[3][0] - quad[2][0], quad[3][1] - quad[2][1]) + Math.hypot(quad[0][0] - quad[3][0], quad[0][1] - quad[3][1])) / 4;
+    for (rot = 0; rot < 4; rot++) {
+      var qr = [quad[rot], quad[(rot + 1) % 4], quad[(rot + 2) % 4], quad[(rot + 3) % 4]];
+      for (var s = 0; s < SIZES.length; s++) {
+        si = SIZES[s]; if (side / si.N < 1.2) continue;
+        var pat = pattern(si.N), ev = evalQuad(img, qr, pat, pat.border);
+        combos.push({ rot: rot, q: qr, N: si.N, score: ev.score, agree: ev.agree || 0 });
+      }
+    }
+    combos.sort(function (a, b) { return b.score - a.score; });
+    var tried = [], best = null;
+    for (var ci = 0; ci < Math.min(3, combos.length); ci++) {
+      var cb = combos[ci]; if (cb.score < 0.3) break;
+      var pat2 = pattern(cb.N), modPx = side / cb.N, ref = descend(img, cb.q, pat2, modPx), ev2 = evalQuad(img, ref.q, pat2);
+      var attempt = { N: cb.N, rot: cb.rot, score: ref.score, agree: ev2.agree, modPx: modPx, q: ref.q };
+      tried.push(attempt);
+      var variants = [[0, true], [0, false], [-0.12, true], [0.12, true]];
+      for (var vi = 0; vi < variants.length; vi++) {
+        var sb = sampleBits(img, ref.q, pat2, variants[vi][0], variants[vi][1]), dm = decodeModules(sb.bits, cb.N);
+        if (!attempt.sample) attempt.sample = sb;
+        if (dm.ok) {
+          return { ok: true, N: cb.N, rot: cb.rot, q: ref.q, modPx: modPx, score: ref.score, agree: ev2.agree, contrast: sb.contrast, unsure: sb.unsure, bits: sb.bits, dm: dm, variant: vi };
+        }
+        attempt.rs = dm.reason;
+      }
+      if (!best || attempt.score > best.score) best = attempt;
+    }
+    return { ok: false, tried: tried, best: best, combos: combos.slice(0, 3) };
+  }
+
+  function decodeImage(rgba, W, H, opts) {
+    opts = opts || {};
+    var t0 = Date.now(), G0 = opts.gray ? rgba : toGray(rgba, W, H), maxSide = Math.max(W, H), done = {}, info = { W: W, H: H, passes: [] };
+    var targets = opts.targets || [1400, 2800, 99999];
+    for (var pi = 0; pi < targets.length; pi++) {
+      var f = Math.max(1, Math.floor(maxSide / targets[pi]));
+      if (done[f]) continue; done[f] = true;
+      var img = downscale(G0, W, H, f), quads = findQuads(img.G, img.W, img.H, 4), pinfo = { f: f, w: img.W, h: img.H, cand: quads.length };
+      info.passes.push(pinfo);
+      for (var qi = 0; qi < quads.length; qi++) {
+        var res = decodeQuad(img, quads[qi].pts, info);
+        if (res.ok) {
+          var xs = res.dm, text = decodeStream(xs.data), bmp = parseBMP(text.text);
+          return {
+            ok: true, text: text.text, segs: text.segs, plan: bmp, grid: res.bits, N: res.N,
+            corners: res.q.map(function (p) { return [p[0] * f, p[1] * f]; }), modulePx: res.modPx * f, rot: res.rot, structure: res.agree, contrast: res.contrast, unsure: res.unsure,
+            rs: { errs: xs.errs, total: xs.errTotal, max: xs.errMax, capacity: xs.capacity, blocks: xs.blocks, nec: xs.nec }, variant: res.variant,
+            scale: f, ms: Date.now() - t0, info: info
+          };
+        }
+        pinfo.fail = res;
+      }
+      if (opts.fast) break;
+    }
+    var out = { ok: false, ms: Date.now() - t0, info: info };
+    // Beste Fundstelle fuer die Anzeige (auch ohne Erfolg)
+    var bestF = null;
+    info.passes.forEach(function (p) { if (p.fail && p.fail.best && (!bestF || p.fail.best.score > bestF.best.score)) bestF = { best: p.fail.best, f: p.f }; });
+    if (bestF) { out.found = { N: bestF.best.N, structure: bestF.best.agree, modulePx: bestF.best.modPx * bestF.f, corners: bestF.best.q.map(function (p) { return [p[0] * bestF.f, p[1] * bestF.f]; }), reason: bestF.best.rs || '' }; }
+    else if (info.passes.some(function (p) { return p.cand; })) out.found = { reason: 'size' };
+    return out;
+  }
+
+  var api = {
+    decodeImage: decodeImage, decodeModules: decodeModules, decodeStream: decodeStream, parseBMP: parseBMP, parseXml: parseXml,
+    rsCorrect: rsCorrect, placement: placement, sizeInfo: sizeInfo, SIZES: SIZES, pattern: pattern, toGray: toGray, _gf: { EXP: EXP, LOG: LOG, gmul: gmul }
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DMScan = api;
+})(typeof window !== 'undefined' ? window : this);
+
+</script>
+<script>
 /* Medikationsplaner: Oberflaeche. Zustand liegt lokal im Browser (localStorage), keine Server, keine Cloud. */
 (function () {
   'use strict';
@@ -1490,7 +2122,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-11 11:04';
+  var APP_VERSION = '2026-12-11 11:29';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1582,7 +2214,8 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<label class="field">Schwellen rechnen in<select data-set="mode"><option value="days"' + (s.mode === 'days' ? ' selected' : '') + '>Tagen Reichweite (empfohlen)</option><option value="pieces"' + (s.mode === 'pieces' ? ' selected' : '') + '>Stück</option></select><span class="hint">Tage ber\u00fccksichtigen, dass Pr\u00e4parate unterschiedlich viele Tabletten pro Tag brauchen.</span></label>' +
       numField('Dringend ab Reichweite unter (Tage)', 'urgentDays', 'Gilt im Tage-Modus. Sinnvoll: Durchgang plus Lieferzeit.') + numField('Bestellfenster bis Reichweite (Tage)', 'bundleDays', 'Tage-Modus: Präparate darunter werden mitbestellt.') +
       numField('Bestellfenster bis Bestand (Stück)', 'bundlePieces', 'Stück-Modus, z. B. 30.') + numField('Sammelbestellung ab Anzahl Präparaten', 'bundleMinCount', 'Ohne dringendes Präparat wird ab dieser Zahl im Fenster eine Sammelbestellung vorgeschlagen.') +
-      numField('Bestellmenge deckt (Tage)', 'targetDays', 'Packungszahl wird daraus vorgeschlagen.') + '</div></section>';
+      numField('Bestellmenge deckt (Tage)', 'targetDays', 'Packungszahl wird daraus vorgeschlagen.') + '</div></section>' +
+      '<section class="card stack"><h2>Testmodus</h2><p class="sub">Schaltet Prüfwerkzeuge frei, aktuell das Einlesen des Medikationsplan-Codes mit der Kamera (nur zur Qualitätskontrolle). Gilt nur für dieses Gerät und wird nicht gesichert.</p><div class="row"><button class="btn' + (ui.testMode ? ' primary' : '') + '" data-act="testModeToggle">' + (ui.testMode ? 'Testmodus ist an: ausschalten' : 'Testmodus einschalten') + '</button></div></section>';
   }
   function viewBackup() {
     return viewSync() + '<section class="card stack"><h2>Sicherung als Datei</h2><p class="muted">Die Daten liegen nur in diesem Browser. Eine Sicherung als Datei (z. B. in iCloud Drive speichern) schützt vor Verlust.</p><div class="row"><button class="btn primary" data-act="exportShare">Sicherung als Datei</button><button class="btn" data-act="exportCopy">Sicherung als Text kopieren</button></div>' +
@@ -1610,10 +2243,11 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   }
   var SUBS = [['general', 'Allgemein'], ['doctors', 'Ärzte'], ['plan', 'Medikamente'], ['log', 'Protokoll'], ['backup', 'Sicherung']];
   function viewSettings() {
-    var nav = '<nav class="subtabs" aria-label="Einstellungen">' + SUBS.map(function (t) {
+    var subs = ui.testMode ? SUBS.concat([['scan', 'Code einlesen (Test)']]) : SUBS;
+    var nav = '<nav class="subtabs" aria-label="Einstellungen">' + subs.map(function (t) {
       return '<button class="subtab" data-act="sub" data-sub="' + t[0] + '"' + (ui.sub === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>';
     }).join('') + '</nav>';
-    var body = ui.sub === 'doctors' ? viewDoctors() : ui.sub === 'plan' ? viewPlan() : ui.sub === 'log' ? viewLog() : ui.sub === 'backup' ? viewBackup() : viewGeneral();
+    var body = ui.sub === 'doctors' ? viewDoctors() : ui.sub === 'plan' ? viewPlan() : ui.sub === 'log' ? viewLog() : ui.sub === 'backup' ? viewBackup() : ui.sub === 'scan' && ui.testMode ? viewScan() : viewGeneral();
     return nav + body + '<p class="sub" style="text-align:center;margin:18px 0 6px">Version ' + APP_VERSION + ' \u00b7 ' + (STANDALONE ? 'Home-Bildschirm-App' : 'Browser') + '</p>';
   }
 
@@ -1755,6 +2389,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     app.className = ui.tab === 'home' ? 'is-home' : '';
     app.innerHTML = header() + (ui.tab === 'home' ? '<main class="home">' : '<main>') + views[ui.tab]() + '</main>';
     fitPaper();
+    if (ui.tab === 'settings' && ui.sub === 'scan' && ui.testMode) scanMount(); else if (scan.live) scanStop();
   }
   /* Plan-Vorschau (A4 quer) passt sich der Breite an: im Hochformat verkleinert statt abgeschnitten */
   function fitPaper() {
@@ -1824,6 +2459,9 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   var actions = {
     tab: function (d) { go(d.tab); },
     sub: function (d) { ui.sub = d.sub; render(); },
+    testModeToggle: function () { ui.testMode = !ui.testMode; try { localStorage.setItem(TEST_KEY, ui.testMode ? '1' : '0'); } catch (e) { /* optional */ } if (!ui.testMode && ui.sub === 'scan') ui.sub = 'general'; render(); showToast(ui.testMode ? 'Testmodus an' : 'Testmodus aus'); },
+    scanLive: function () { if (scan.live) { scanStop(); render(); scanSay('Kamera angehalten.'); } else scanStart(); },
+    scanReset: function () { scan.stats = { frames: 0, hits: 0, ms: 0, errRatio: [] }; scan.last = null; scan.out.innerHTML = ''; scanSay('Zähler zurückgesetzt.'); },
     toBackup: function () { ui.tab = 'settings'; ui.sub = 'backup'; render(); window.scrollTo(0, 0); },
     modalClose: function () { ui.modal = null; ui.confirmFn = null; renderModal(); },
     modalScrim: function (d, ev) { if (ev.target.classList.contains('scrim') && ui.modal && ui.modal.type !== 'edit') { ui.modal = null; renderModal(); } },
@@ -2183,6 +2821,176 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     img.src = url;
   }
 
+  /* ---------- Testmodus: Code einlesen (Qualitaetskontrolle, nichts wird gespeichert oder importiert) ---------- */
+  var TEST_KEY = 'mediplan.testmode';
+  ui.testMode = (function () { try { return localStorage.getItem(TEST_KEY) === '1'; } catch (e) { return false; } })();
+  var scan = { live: false, stream: null, timer: null, busy: false, stats: { frames: 0, hits: 0, ms: 0, errRatio: [] }, last: null, video: null, overlay: null, frame: null, out: null, srcLabel: '', msg: '' };
+  function scanEls() {
+    if (!scan.video) {
+      scan.video = document.createElement('video'); scan.video.setAttribute('playsinline', ''); scan.video.muted = true; scan.video.autoplay = true;
+      scan.overlay = document.createElement('canvas'); scan.overlay.className = 'scan-overlay';
+      scan.frame = document.createElement('canvas');
+      scan.out = document.createElement('div'); scan.out.className = 'stack';
+    }
+  }
+  function viewScan() {
+    var hasCam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    return '<section class="card stack"><h2>Code einlesen (Testmodus)</h2>' +
+      '<p class="sub">Nur zur Qualitätskontrolle des Lesemoduls für den bundeseinheitlichen Medikationsplan (2D-Code, Data Matrix). Es wird nichts gespeichert und nichts in die App übernommen; das Ergebnis verschwindet beim Verlassen dieser Seite.</p>' +
+      '<div class="row">' + (hasCam ? '<button class="btn primary" data-act="scanLive">' + (scan.live ? 'Kamera anhalten' : 'Kamera starten') + '</button>' : '<span class="muted">Kamerazugriff ist in diesem Browser nicht verfügbar.</span>') +
+      '<label class="btn" style="cursor:pointer">Foto aufnehmen<input type="file" id="scanShot" accept="image/*" capture="environment" hidden></label>' +
+      '<label class="btn" style="cursor:pointer">Bild oder Screenshot wählen<input type="file" id="scanFile" accept="image/*" hidden></label>' +
+      '<button class="btn quiet" data-act="scanReset">Zähler zurücksetzen</button></div>' +
+      '<div id="scanStage" class="scanstage"></div><div id="scanMsg" class="sub"></div></section>' +
+      '<div id="scanOut"></div>';
+  }
+  function scanMount() {
+    scanEls();
+    var st = document.getElementById('scanStage'), out = document.getElementById('scanOut'), m = document.getElementById('scanMsg');
+    if (!st) return;
+    if (scan.live) { st.appendChild(scan.video); st.appendChild(scan.overlay); st.classList.add('on'); }
+    out.appendChild(scan.out); m.textContent = scan.msg;
+  }
+  function scanSay(t) { scan.msg = t; var m = document.getElementById('scanMsg'); if (m) m.textContent = t; }
+  function scanStop() {
+    scan.live = false; clearTimeout(scan.timer);
+    if (scan.stream) { scan.stream.getTracks().forEach(function (t) { t.stop(); }); scan.stream = null; }
+    if (scan.video) { scan.video.srcObject = null; if (scan.video.parentNode) scan.video.parentNode.removeChild(scan.video); if (scan.overlay.parentNode) scan.overlay.parentNode.removeChild(scan.overlay); }
+    var st = document.getElementById('scanStage'); if (st) st.classList.remove('on');
+  }
+  function scanStart() {
+    scanEls(); scanSay('Kamera wird gestartet …');
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }).then(function (stream) {
+      scan.stream = stream; scan.live = true; scan.video.srcObject = stream;
+      var p = scan.video.play(); if (p && p.catch) p.catch(function () { /* Autoplay */ });
+      scan.video.onloadedmetadata = function () { scan.overlay.width = scan.video.videoWidth; scan.overlay.height = scan.video.videoHeight; var st = document.getElementById('scanStage'); if (st) st.style.aspectRatio = scan.video.videoWidth + ' / ' + scan.video.videoHeight; };
+      var tr = stream.getVideoTracks()[0], s = tr && tr.getSettings ? tr.getSettings() : {};
+      scan.camInfo = (s.width || '?') + '×' + (s.height || '?') + (s.frameRate ? ' @ ' + Math.round(s.frameRate) + ' fps' : '');
+      render(); scanSay('Kamera läuft (' + scan.camInfo + '). Code ruhig und formatfüllend halten, Reflexe vermeiden.'); scan.timer = setTimeout(scanTick, 400);
+    }).catch(function (e) {
+      scan.live = false;
+      scanSay('Kamera nicht verfügbar: ' + (e && e.name === 'NotAllowedError' ? 'Zugriff wurde nicht erlaubt (Einstellungen → Safari bzw. App → Kamera).' : (e && e.message) || 'unbekannter Fehler'));
+      render();
+    });
+  }
+  function scanDraw(corners, ok) {
+    var o = scan.overlay; if (!o || !o.width) return;
+    var g = o.getContext('2d'); g.clearRect(0, 0, o.width, o.height);
+    if (!corners) return;
+    g.lineWidth = Math.max(3, o.width / 300); g.strokeStyle = ok ? '#1fbf5a' : '#ff9f1a'; g.beginPath();
+    corners.forEach(function (p, i) { if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }); g.closePath(); g.stroke();
+  }
+  function scanTick() {
+    if (!scan.live) return;
+    var v = scan.video;
+    if (scan.busy || v.readyState < 2 || !v.videoWidth) { scan.timer = setTimeout(scanTick, 200); return; }
+    scan.busy = true;
+    var W = v.videoWidth, H = v.videoHeight, r = Math.min(1, 2560 / Math.max(W, H)), c = scan.frame;
+    c.width = Math.round(W * r); c.height = Math.round(H * r);
+    var g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, c.width, c.height);
+    var id = g.getImageData(0, 0, c.width, c.height), res = DMScan.decodeImage(id.data, c.width, c.height, {});
+    scan.stats.frames++; scan.stats.ms += res.ms;
+    var cs = res.ok ? res.corners : (res.found && res.found.corners);
+    if (cs) cs = cs.map(function (p) { return [p[0] / r, p[1] / r]; });
+    scanDraw(cs, res.ok);
+    if (res.ok) { scan.stats.hits++; scan.stats.errRatio.push(res.rs.max / res.rs.capacity); scan.last = res; scanShow(res, 'Kamera live (' + c.width + '×' + c.height + ')', c); }
+    else if (!scan.last) scanShow(res, 'Kamera live (' + c.width + '×' + c.height + ')', c);
+    else scanStats();
+    scan.busy = false; scan.timer = setTimeout(scanTick, 150);
+  }
+  function scanImage(file, label) {
+    scanSay('Bild wird gelesen …');
+    function run(src, w, h) {
+      var r = Math.min(1, 4096 / Math.max(w, h)), c = document.createElement('canvas'); c.width = Math.round(w * r); c.height = Math.round(h * r);
+      var g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0, c.width, c.height);
+      setTimeout(function () {
+        var id = g.getImageData(0, 0, c.width, c.height), res = DMScan.decodeImage(id.data, c.width, c.height, {});
+        scan.stats.frames++; scan.stats.ms += res.ms; if (res.ok) { scan.stats.hits++; scan.stats.errRatio.push(res.rs.max / res.rs.capacity); scan.last = res; }
+        scanShow(res, label + ' (' + w + '×' + h + ')', c); scanSay(res.ok ? 'Fertig.' : 'Kein lesbarer Code gefunden.');
+      }, 30);
+    }
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () { var w = img.naturalWidth, h = img.naturalHeight; run(img, w, h); URL.revokeObjectURL(url); };
+    img.onerror = function () { URL.revokeObjectURL(url); scanSay('Das Bild konnte nicht gelesen werden.'); };
+    img.src = url;
+  }
+  function pct(x, d) { return (x * 100).toFixed(d || 0) + ' %'; }
+  function scanVerdict(res) {
+    var ratio = res.rs.max / res.rs.capacity, small = res.modulePx < 3.0, issues = [];
+    if (res.modulePx < 4) issues.push('Module sehr klein (' + res.modulePx.toFixed(1) + ' px): näher heran oder höhere Auflösung.');
+    if (res.contrast < 60) issues.push('Geringer Kontrast: besser ausleuchten, Reflexe und Schatten vermeiden.');
+    if (res.unsure > 0.05) issues.push('Viele unsichere Module (' + pct(res.unsure, 1) + '): Unschärfe oder Moiré (bei Bildschirmen schräg halten).');
+    if (res.structure < 0.97) issues.push('Rand- und Taktmuster nur zu ' + pct(res.structure) + ' erkannt: Code vollständig und ohne Knick im Bild.');
+    var level = ratio <= 0.25 ? ['good', 'Sehr gut'] : ratio <= 0.6 ? ['good', 'Gut'] : ratio <= 0.9 ? ['warn', 'Grenzwertig'] : ['bad', 'Kritisch'];
+    return { level: level[0], label: level[1], ratio: ratio, issues: issues };
+  }
+  function scanShow(res, src, srcC) {
+    scanEls();
+    var h = '', v;
+    if (res.ok) {
+      v = scanVerdict(res);
+      h += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Ergebnis: gelesen</h2><span class="qchip ' + v.level + '">Lesequalität: ' + v.label + '</span></div>';
+      var plan = res.plan, nm = 0; if (plan) plan.sections.forEach(function (s) { nm += s.meds.length; });
+      var rows = [
+        ['Symbol', res.N + ' × ' + res.N + ' Module (ECC200), ' + res.rs.blocks + ' ' + (res.rs.blocks > 1 ? 'Fehlerkorrektur-Blöcke' : 'Fehlerkorrektur-Block')],
+        ['Fehlerkorrektur', 'höchstens ' + res.rs.max + ' von ' + res.rs.capacity + ' korrigierbaren Fehlern je Block (' + pct(v.ratio) + ' ausgeschöpft); insgesamt ' + res.rs.total + ' [' + res.rs.errs.join(', ') + ']'],
+        ['Modulgröße im Bild', res.modulePx.toFixed(1) + ' px (Richtwert: ab 4 px zuverlässig, unter 3 px grenzwertig)'],
+        ['Rand- und Taktmuster', pct(res.structure, 1) + ' erkannt'], ['Kontrast', Math.round(res.contrast) + ' von 255 Graustufen'],
+        ['Unsichere Module', pct(res.unsure, 1)], ['Ausrichtung', (res.rot * 90) + '° gedreht, Skalierung 1:' + res.scale + ', Abtastvariante ' + (res.variant + 1)],
+        ['Quelle', src], ['Dauer', res.ms + ' ms'], ['Textcodierung', (res.segs.join(' → ') || 'ASCII') + ', ' + res.text.length + ' Zeichen'],
+        ['Inhalt (BMP)', plan ? 'Version ' + esc(plan.version) + ', ' + plan.sections.length + ' Abschnitt(e), ' + nm + ' Medikament(e)' : '<b>kein gültiger BMP-XML-Inhalt</b>']
+      ];
+      h += '<table class="scanmeta">' + rows.map(function (r) { return '<tr><th>' + r[0] + '</th><td>' + (r[0] === 'Inhalt (BMP)' ? r[1] : esc(r[1])) + '</td></tr>'; }).join('') + '</table>';
+      if (v.issues.length) h += '<ul class="scanhints">' + v.issues.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>';
+      h += '<div class="scanviews"><figure><canvas id="scanCrop"></canvas><figcaption>Aufnahme mit erkanntem Rahmen</figcaption></figure><figure><canvas id="scanGrid"></canvas><figcaption>Abgetastete Module (' + res.N + '×' + res.N + ')</figcaption></figure></div>';
+      if (plan) h += '<details class="scandet"><summary>Inhalt anzeigen (enthält Patientendaten)</summary>' + scanPlanHtml(plan) + '</details>';
+      h += '<details class="scandet"><summary>Rohtext (XML)</summary><pre class="scanraw">' + esc(res.text) + '</pre></details></section>';
+    } else {
+      var f = res.found;
+      h += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Ergebnis: nicht gelesen</h2><span class="qchip bad">Kein Treffer</span></div><p>' +
+        (!f ? 'Es wurde kein Data-Matrix-Code gefunden. Code vollständig, scharf und möglichst formatfüllend aufnehmen.' :
+          f.N ? 'Ein Code mit etwa ' + f.N + ' × ' + f.N + ' Modulen wurde lokalisiert (Rand- und Taktmuster zu ' + pct(f.structure || 0) + ' erkannt, ca. ' + (f.modulePx || 0).toFixed(1) + ' px je Modul), die Fehlerkorrektur konnte ihn aber nicht rekonstruieren. Ursachen: Unschärfe, zu kleine Module, Reflexe oder Teile außerhalb des Bildes.' :
+          'Ein möglicher Code wurde lokalisiert, aber Größe und Ausrichtung ließen sich nicht bestimmen.') + '</p>' +
+        '<table class="scanmeta"><tr><th>Quelle</th><td>' + esc(src) + '</td></tr><tr><th>Dauer</th><td>' + res.ms + ' ms</td></tr></table>' +
+        '<div class="scanviews"><figure><canvas id="scanCrop"></canvas><figcaption>Aufnahme' + (f && f.corners ? ' mit vermutetem Rahmen' : '') + '</figcaption></figure></div></section>';
+    }
+    h += '<div id="scanStats"></div>';
+    scan.out.innerHTML = h; scan.lastRes = res;
+    var cc = scan.out.querySelector('#scanCrop');
+    if (cc && srcC && srcC.width) {
+      var s = Math.min(1, 720 / srcC.width); cc.width = Math.round(srcC.width * s); cc.height = Math.round(srcC.height * s);
+      var g = cc.getContext('2d'); g.drawImage(srcC, 0, 0, cc.width, cc.height);
+      var cs = res.ok ? res.corners : (res.found && res.found.corners);
+      if (cs) { g.lineWidth = 3; g.strokeStyle = res.ok ? '#1fbf5a' : '#ff9f1a'; g.beginPath(); cs.forEach(function (p, i) { var x = p[0] * s, y = p[1] * s; if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); g.stroke(); }
+    }
+    var gc = scan.out.querySelector('#scanGrid');
+    if (gc && res.ok) {
+      var N = res.N, k = Math.max(2, Math.floor(360 / N)); gc.width = N * k; gc.height = N * k; var gg = gc.getContext('2d'); gg.fillStyle = '#fff'; gg.fillRect(0, 0, gc.width, gc.height); gg.fillStyle = '#000';
+      for (var r = 0; r < N; r++) for (var c = 0; c < N; c++) if (res.grid[r * N + c]) gg.fillRect(c * k, r * k, k, k);
+    }
+    scanStats();
+  }
+  function scanStats() {
+    var el = document.getElementById('scanStats'); if (!el) return;
+    var s = scan.stats; if (!s.frames) { el.innerHTML = ''; return; }
+    var er = s.errRatio.length ? s.errRatio.reduce(function (a, b) { return a + b; }, 0) / s.errRatio.length : null, worst = s.errRatio.length ? Math.max.apply(null, s.errRatio) : null;
+    el.innerHTML = '<section class="card stack"><h2>Zähler dieser Sitzung</h2><table class="scanmeta"><tr><th>Versuche</th><td>' + s.frames + '</td></tr><tr><th>Treffer</th><td>' + s.hits + ' (' + pct(s.hits / s.frames) + ')</td></tr>' +
+      '<tr><th>Ø Dauer je Versuch</th><td>' + Math.round(s.ms / s.frames) + ' ms</td></tr>' + (er !== null ? '<tr><th>Fehlerkorrektur ausgeschöpft</th><td>Ø ' + pct(er) + ', schlechtester Treffer ' + pct(worst) + '</td></tr>' : '') + (scan.live && scan.camInfo ? '<tr><th>Kamera</th><td>' + esc(scan.camInfo) + '</td></tr>' : '') + '</table></section>';
+  }
+  var BMP_SECTIONS = { '411': 'Bedarfsmedikation', '412': 'Dauermedikation', '413': 'Intramuskuläre Anwendung', '414': 'Besondere Anwendung', '415': 'Intravenöse Anwendung', '416': 'Unter die Haut', '417': 'Fertigspritze', '418': 'Selbstmedikation', '419': 'Allergiehinweise', '421': 'Wichtige Hinweise', '422': 'Wichtige Angaben', '423': 'Besondere Zeiten' };
+  function scanPlanHtml(p) {
+    var pa = p.patient, au = p.author, h = '<p class="sub">Patient: ' + esc(((pa.g || '') + ' ' + (pa.f || '')).trim() || '–') + (pa.b ? ', geb. ' + esc(pa.b.replace(/^(\d{4})(\d{2})(\d{2})$/, '$3.$2.$1')) : '') +
+      ' · Aussteller: ' + esc(au.n || '–') + (au.z ? ', ' + esc(au.z) : '') + ' · erstellt ' + esc((au.t || '').replace(/^(\d{4})(\d{2})(\d{2}).*/, '$3.$2.$1')) + '</p>';
+    p.sections.forEach(function (s) {
+      h += '<h3 style="margin-top:10px">' + esc(s.title || BMP_SECTIONS[s.code] || ('Abschnitt ' + s.code)) + '</h3><div class="scrollx"><table class="scanmeta scanmeds"><tr><th>PZN / Name</th><th>Wirkstoff</th><th>M</th><th>M</th><th>A</th><th>N</th><th>Einheit</th><th>Hinweis / Grund</th></tr>' +
+        s.meds.map(function (m) {
+          var a = m.attrs, ws = m.substances.map(function (w) { return (w.w || '') + (w.s ? ' ' + w.s : ''); }).join(' + ');
+          return '<tr><td>' + esc(a.p || a.a || '') + (a.p && a.a ? '<br><span class="sub">' + esc(a.a) + '</span>' : '') + '</td><td>' + esc(ws) + '</td><td>' + esc(a.m || '') + '</td><td>' + esc(a.d || '') + '</td><td>' + esc(a.v || '') + '</td><td>' + esc(a.h || '') + '</td><td>' + esc(a.du || '') + '</td><td>' + esc([a.i, a.r].filter(Boolean).join(' · ')) + '</td></tr>';
+        }).join('') + '</table></div>';
+    });
+    return h;
+  }
+
   /* ---------- Ereignisse ---------- */
   document.addEventListener('click', function (ev) {
     var el = ev.target.closest('[data-act]'); if (!el) return;
@@ -2204,6 +3012,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       });
       return;
     }
+    if (el.id === 'scanShot' || el.id === 'scanFile') { var sf = el.files && el.files[0]; el.value = ''; if (sf) { if (scan.live) { scanStop(); render(); } scanImage(sf, el.id === 'scanShot' ? 'Foto' : 'Datei'); } return; }
     if (el.id === 'importFile') {
       var file = el.files && el.files[0]; if (!file) return;
       var rd = new FileReader(); rd.onload = function () { ui.importText = String(rd.result); render(); showToast('Datei gelesen. Jetzt „Wiederherstellen“ tippen.'); }; rd.readAsText(file); return;
