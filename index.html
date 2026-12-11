@@ -1195,7 +1195,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   }
   /* Fehlmengen des letzten Durchgangs: aus dem Protokoll, damit Rueckgaengig-Machen und Nachholen sofort wirken */
   function lastRunShortfalls() {
-    var lr = state.lastRun; if (!lr || !lr.runId) return [];
+    var lr = state.lastRun; if (!lr || !lr.runId || lr.shortDone) return [];
     var by = {}, list = [];
     state.log.forEach(function (e) {
       if (e.type !== 'fill' || e.runId !== lr.runId || e.reverted || !(e.shortfall > 0)) return;
@@ -1362,7 +1362,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var lrs = lastRunShortfalls(), lastBanner = '';
     if (lrs.length) {
       lastBanner = '<div class="banner bad lastshort" role="alert"><div class="ol-body"><h3>Behälter unvollständig gefüllt!</h3><p>Beim letzten Durchgang (' + new Date(state.lastRun.ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ') fehlten:</p><ul>' +
-        lrs.map(function (x) { var m = getMed(x.medId); return '<li><b>' + esc(m ? m.name : x.name) + '</b>' + (m ? ' ' + esc(m.strength) : '') + ': Fehlbestand ' + fmt(x.shortfall) + ' Stück</li>'; }).join('') + '</ul></div></div>';
+        lrs.map(function (x) { var m = getMed(x.medId); return '<li><b>' + esc(m ? m.name : x.name) + '</b>' + (m ? ' ' + esc(m.strength) : '') + ': Fehlbestand ' + fmt(x.shortfall) + ' Stück</li>'; }).join('') + '</ul></div><button class="btn" data-act="lastShortDone">Erledigt, Hinweis ausblenden</button></div>';
     }
     return lastBanner + '<section class="card stack"><div class="card-head"><h2>Durchgang vorbereiten</h2></div><div class="row"><span style="font-weight:600">Die Behälter werden gefüllt für</span>' +
       stepper('runDays', '', input, false) + '<span style="font-weight:600">Tage</span></div>' +
@@ -1490,7 +1490,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-11 11:01';
+  var APP_VERSION = '2026-12-11 11:04';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -1869,6 +1869,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     runFinish: function () {
       markRunDone(state.run); state.run = null; ui.orderSel = null; save(); go('overview'); showToast('Durchgang abgeschlossen');
     },
+    lastShortDone: function () { if (state.lastRun) { state.lastRun.shortDone = true; save(); render(); showToast('Hinweis ausgeblendet'); } },
     runFinishOrder: function () { markRunDone(state.run); state.run = null; ui.orderSel = null; ui.orderDoc = null; save(); go('order'); },
 
     photoPickMed: function (d) { ui.photoTarget = { id: d.id }; document.getElementById('photoInput').click(); },
