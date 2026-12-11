@@ -2122,7 +2122,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2026-12-11 11:29';
+  var APP_VERSION = '2026-12-11 12:19';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -2461,6 +2461,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     sub: function (d) { ui.sub = d.sub; render(); },
     testModeToggle: function () { ui.testMode = !ui.testMode; try { localStorage.setItem(TEST_KEY, ui.testMode ? '1' : '0'); } catch (e) { /* optional */ } if (!ui.testMode && ui.sub === 'scan') ui.sub = 'general'; render(); showToast(ui.testMode ? 'Testmodus an' : 'Testmodus aus'); },
     scanLive: function () { if (scan.live) { scanStop(); render(); scanSay('Kamera angehalten.'); } else scanStart(); },
+    pznClear: function () { pznCat = null; try { localStorage.removeItem(PZN_KEY); } catch (e) { /* optional */ } pznRefresh(); render(); showToast('Katalog entfernt'); },
     scanReset: function () { scan.stats = { frames: 0, hits: 0, ms: 0, errRatio: [] }; scan.last = null; scan.out.innerHTML = ''; scanSay('Zähler zurückgesetzt.'); },
     toBackup: function () { ui.tab = 'settings'; ui.sub = 'backup'; render(); window.scrollTo(0, 0); },
     modalClose: function () { ui.modal = null; ui.confirmFn = null; renderModal(); },
@@ -2841,6 +2842,8 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<label class="btn" style="cursor:pointer">Foto aufnehmen<input type="file" id="scanShot" accept="image/*" capture="environment" hidden></label>' +
       '<label class="btn" style="cursor:pointer">Bild oder Screenshot wählen<input type="file" id="scanFile" accept="image/*" hidden></label>' +
       '<button class="btn quiet" data-act="scanReset">Zähler zurücksetzen</button></div>' +
+      '<div class="row"><label class="btn sm" style="cursor:pointer">PZN-Katalog laden<input type="file" id="pznFile" accept=".json,application/json" hidden></label>' + (pznCat ? '<button class="btn sm quiet" data-act="pznClear">Katalog entfernen</button>' : '') +
+      '<span class="sub">' + (pznCat ? Object.keys(pznCat.items).length + ' Einträge, Stand ' + esc(pznCat.stand || '?') + ' (nur auf diesem Gerät)' : 'Kein Katalog geladen') + '</span></div>' +
       '<div id="scanStage" class="scanstage"></div><div id="scanMsg" class="sub"></div></section>' +
       '<div id="scanOut"></div>';
   }
@@ -2943,7 +2946,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       h += '<table class="scanmeta">' + rows.map(function (r) { return '<tr><th>' + r[0] + '</th><td>' + (r[0] === 'Inhalt (BMP)' ? r[1] : esc(r[1])) + '</td></tr>'; }).join('') + '</table>';
       if (v.issues.length) h += '<ul class="scanhints">' + v.issues.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>';
       h += '<div class="scanviews"><figure><canvas id="scanCrop"></canvas><figcaption>Aufnahme mit erkanntem Rahmen</figcaption></figure><figure><canvas id="scanGrid"></canvas><figcaption>Abgetastete Module (' + res.N + '×' + res.N + ')</figcaption></figure></div>';
-      if (plan) h += '<details class="scandet"><summary>Inhalt anzeigen (enthält Patientendaten)</summary>' + scanPlanHtml(plan) + '</details>';
+      if (plan) h += '<details class="scandet"><summary>Inhalt anzeigen (enthält Patientendaten)</summary><div id="scanPlanBox">' + scanPlanHtml(plan) + '</div></details>';
       h += '<details class="scandet"><summary>Rohtext (XML)</summary><pre class="scanraw">' + esc(res.text) + '</pre></details></section>';
     } else {
       var f = res.found;
@@ -2977,15 +2980,40 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     el.innerHTML = '<section class="card stack"><h2>Zähler dieser Sitzung</h2><table class="scanmeta"><tr><th>Versuche</th><td>' + s.frames + '</td></tr><tr><th>Treffer</th><td>' + s.hits + ' (' + pct(s.hits / s.frames) + ')</td></tr>' +
       '<tr><th>Ø Dauer je Versuch</th><td>' + Math.round(s.ms / s.frames) + ' ms</td></tr>' + (er !== null ? '<tr><th>Fehlerkorrektur ausgeschöpft</th><td>Ø ' + pct(er) + ', schlechtester Treffer ' + pct(worst) + '</td></tr>' : '') + (scan.live && scan.camInfo ? '<tr><th>Kamera</th><td>' + esc(scan.camInfo) + '</td></tr>' : '') + '</table></section>';
   }
+  /* PZN-Katalog: nur auf diesem Geraet (localStorage), wird nicht gesichert und nicht oeffentlich ausgeliefert */
+  var PZN_KEY = 'mediplan.pzncat';
+  var pznCat = (function () { try { var c = JSON.parse(localStorage.getItem(PZN_KEY) || 'null'); return c && c.items ? c : null; } catch (e) { return null; } })();
+  function pznNorm(p) { p = String(p || '').replace(/\D/g, ''); return p ? ('00000000' + p).slice(-8) : ''; }
+  function pznValid(p8) { if (!/^\d{8}$/.test(p8)) return false; var sum = 0; for (var i = 0; i < 7; i++) sum += (i + 1) * +p8.charAt(i); return sum % 11 === +p8.charAt(7); }
+  function pznImport(text) {
+    var j; try { j = JSON.parse(text); } catch (e) { return 'Die Datei ist kein gültiges JSON.'; }
+    if (!j || j.format !== 'mediplan-pzn-katalog' || !j.items || typeof j.items !== 'object') return 'Das ist kein PZN-Katalog dieser App.';
+    var out = {}, n = 0, k, it;
+    for (k in j.items) {
+      if (!/^\d{8}$/.test(k) || ++n > 20000) continue; it = j.items[k]; if (!it || typeof it.n !== 'string') continue;
+      out[k] = { n: it.n.slice(0, 120), w: String(it.w || '').slice(0, 160), f: String(it.f || '').slice(0, 60), p: String(it.p || '').slice(0, 30), h: String(it.h || '').slice(0, 80), ps: isFinite(+it.ps) ? +it.ps : 0 };
+    }
+    if (!Object.keys(out).length) return 'Der Katalog enthält keine gültigen Einträge.';
+    pznCat = { items: out, stand: String(j.stand || '').slice(0, 20), quelle: String(j.quelle || '').slice(0, 200) };
+    try { localStorage.setItem(PZN_KEY, JSON.stringify(pznCat)); } catch (e) { return 'Speichern auf diesem Gerät nicht möglich.'; }
+    return '';
+  }
+  function pznLink(p8) { return 'https://www.arzneimittel-datenbank.de/produkt/x-' + p8; }
+  function pznRefresh() { var bx = document.getElementById('scanPlanBox'); if (bx && scan.lastRes && scan.lastRes.plan) bx.innerHTML = scanPlanHtml(scan.lastRes.plan); }
   var BMP_SECTIONS = { '411': 'Bedarfsmedikation', '412': 'Dauermedikation', '413': 'Intramuskuläre Anwendung', '414': 'Besondere Anwendung', '415': 'Intravenöse Anwendung', '416': 'Unter die Haut', '417': 'Fertigspritze', '418': 'Selbstmedikation', '419': 'Allergiehinweise', '421': 'Wichtige Hinweise', '422': 'Wichtige Angaben', '423': 'Besondere Zeiten' };
   function scanPlanHtml(p) {
     var pa = p.patient, au = p.author, h = '<p class="sub">Patient: ' + esc(((pa.g || '') + ' ' + (pa.f || '')).trim() || '–') + (pa.b ? ', geb. ' + esc(pa.b.replace(/^(\d{4})(\d{2})(\d{2})$/, '$3.$2.$1')) : '') +
       ' · Aussteller: ' + esc(au.n || '–') + (au.z ? ', ' + esc(au.z) : '') + ' · erstellt ' + esc((au.t || '').replace(/^(\d{4})(\d{2})(\d{2}).*/, '$3.$2.$1')) + '</p>';
+    var tot = 0, hit = 0; p.sections.forEach(function (s) { s.meds.forEach(function (m) { var p8 = pznNorm(m.attrs.p); if (p8) { tot++; if (pznCat && pznCat.items[p8]) hit++; } }); });
+    h += '<p class="sub">' + (pznCat ? hit + ' von ' + tot + ' PZN im lokalen Katalog gefunden.' : 'Kein PZN-Katalog geladen: Namen werden nur angezeigt, wenn der Plan sie selbst enthält.') + '</p>';
     p.sections.forEach(function (s) {
-      h += '<h3 style="margin-top:10px">' + esc(s.title || BMP_SECTIONS[s.code] || ('Abschnitt ' + s.code)) + '</h3><div class="scrollx"><table class="scanmeta scanmeds"><tr><th>PZN / Name</th><th>Wirkstoff</th><th>M</th><th>M</th><th>A</th><th>N</th><th>Einheit</th><th>Hinweis / Grund</th></tr>' +
+      h += '<h3 style="margin-top:10px">' + esc(s.title || BMP_SECTIONS[s.code] || (s.code ? 'Abschnitt ' + s.code : 'Medikation (ohne Abschnittscode)')) + '</h3><div class="scrollx"><table class="scanmeta scanmeds"><tr><th>PZN</th><th>Präparat</th><th>Wirkstoff / Stärke</th><th>Packung</th><th title="morgens">M</th><th title="mittags">M</th><th title="abends">A</th><th title="zur Nacht">N</th><th>Hinweis / Grund</th></tr>' +
         s.meds.map(function (m) {
-          var a = m.attrs, ws = m.substances.map(function (w) { return (w.w || '') + (w.s ? ' ' + w.s : ''); }).join(' + ');
-          return '<tr><td>' + esc(a.p || a.a || '') + (a.p && a.a ? '<br><span class="sub">' + esc(a.a) + '</span>' : '') + '</td><td>' + esc(ws) + '</td><td>' + esc(a.m || '') + '</td><td>' + esc(a.d || '') + '</td><td>' + esc(a.v || '') + '</td><td>' + esc(a.h || '') + '</td><td>' + esc(a.du || '') + '</td><td>' + esc([a.i, a.r].filter(Boolean).join(' · ')) + '</td></tr>';
+          var a = m.attrs, p8 = pznNorm(a.p), c = p8 && pznCat && pznCat.items[p8], ws = m.substances.map(function (w) { return (w.w || '') + (w.s ? ' ' + w.s : ''); }).join(' + '),
+            pz = !p8 ? '<span class="sub">ohne PZN</span>' : esc(p8) + (pznValid(p8) ? '' : ' <span class="qchip bad" title="Prüfziffer stimmt nicht">⚠</span>'),
+            name = c ? '<b>' + esc(c.n) + '</b><br><span class="sub">' + esc(c.f) + (c.h ? ' · ' + esc(c.h) : '') + '</span>' : (a.a ? '<b>' + esc(a.a) + '</b>' + (a.fd ? '<br><span class="sub">' + esc(a.fd) + '</span>' : '') : (p8 ? '<a href="' + pznLink(p8) + '" target="_blank" rel="noopener">nachschlagen</a>' : '')),
+            wirk = c ? esc(c.w) : esc(ws);
+          return '<tr><td class="num">' + pz + '</td><td>' + name + '</td><td>' + wirk + '</td><td>' + (c ? esc(c.p) : '') + '</td><td>' + esc(a.m || '') + '</td><td>' + esc(a.d || '') + '</td><td>' + esc(a.v || '') + '</td><td>' + esc(a.h || '') + '</td><td>' + esc([a.i, a.r].filter(Boolean).join(' · ')) + (a.du ? '<br><span class="sub">' + esc(a.du) + '</span>' : '') + '</td></tr>';
         }).join('') + '</table></div>';
     });
     return h;
@@ -3012,6 +3040,8 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       });
       return;
     }
+    if (el.id === 'pznFile') { var pf = el.files && el.files[0]; el.value = ''; if (!pf) return; if (pf.size > 5e6) { showToast('Datei zu groß'); return; }
+      var pr = new FileReader(); pr.onload = function () { var err = pznImport(String(pr.result)); if (err) { showToast(err); return; } pznRefresh(); render(); showToast(Object.keys(pznCat.items).length + ' Einträge geladen'); }; pr.readAsText(pf); return; }
     if (el.id === 'scanShot' || el.id === 'scanFile') { var sf = el.files && el.files[0]; el.value = ''; if (sf) { if (scan.live) { scanStop(); render(); } scanImage(sf, el.id === 'scanShot' ? 'Foto' : 'Datei'); } return; }
     if (el.id === 'importFile') {
       var file = el.files && el.files[0]; if (!file) return;
