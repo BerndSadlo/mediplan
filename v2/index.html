@@ -354,6 +354,18 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
 .checkgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 14px; }
 .ptstrip .ststat { margin-left: auto; }
 
+/* Bestellstatus */
+.chip.ordered { background: #e3eefb; color: #123f5e; }
+.ordline { margin-top: 6px; }
+.rtile-wrap { display: flex; flex-direction: column; gap: 6px; }
+.rtile-wrap .rtile { width: 100%; }
+.rtile-foot { display: flex; flex-direction: column; gap: 6px; padding: 0 4px; }
+.rcheck { display: flex; align-items: flex-start; gap: 10px; font-weight: 700; color: #123f5e; cursor: pointer; background: #e3eefb; border-radius: 12px; padding: 10px 12px; }
+.rcheck input { width: 24px; height: 24px; flex: none; accent-color: #123f5e; margin: 0; }
+.rcheck small { display: block; font-weight: 500; color: var(--muted); font-size: .85rem; }
+.rmark { align-self: flex-start; }
+.tile-ord { background: rgba(255,255,255,.85); color: #123f5e; font-weight: 700; font-size: 1rem; padding: 6px 16px; border-radius: 999px; }
+
 </style>
 </head>
 <body>
@@ -2058,7 +2070,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     return { days: d, rgb: fillRgb(d), alert: d !== null && d <= 1, cap: cap, sub: sub, warn: !(run && !run.finished) && lastRunShortfalls().length > 0 };
   }
   function stockModel() {
-    var s = state.settings, plan = L.orderPlan(state.meds, s), outlook = L.fillOutlook(state.meds, s, s.defaultDays);
+    var s = state.settings, plan = L.orderPlan(openMeds(), s), outlook = L.fillOutlook(state.meds, s, s.defaultDays);
     var short = outlook.filter(function (o) { return o.level === 'short'; });
     var u = plan.urgent.length, level = 'ok', cap = 'Bestand reicht', sub = '';
     if (!state.meds.length) cap = 'Noch keine Präparate';
@@ -2066,14 +2078,14 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     else if (short.length) { level = 'critical'; cap = short.length + (short.length === 1 ? ' Präparat reicht' : ' Präparate reichen') + ' nicht bis zur nächsten Befüllung'; }
     else if (plan.hint === 'bundle' || outlook.length) { level = 'watch'; var n = plan.bundle.length || outlook.length; cap = n + (n === 1 ? ' Präparat' : ' Präparate') + ' im Bestellfenster'; }
     else { var unk = state.meds.filter(function (m) { return L.status(m, s).level === 'unknown'; }).length; if (unk) sub = 'Bestand bei ' + unk + ' Präparaten nicht erfasst'; }
-    return { level: level, rgb: STOCK_RGB[level], alert: level === 'critical', cap: cap, sub: sub, urgent: u };
+    return { level: level, rgb: STOCK_RGB[level], alert: level === 'critical', cap: cap, sub: sub, urgent: u, ord: orderSummaryText() };
   }
   function orderTileRgb(sm) { return sm.level === 'ok' ? STOCK_RGB.idle : sm.rgb; }
   var ALERT_SVG = '<svg width="60" height="60" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="25" fill="none" stroke="currentColor" stroke-width="4"/><path d="M28 14v18" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="28" cy="41" r="3.2" fill="currentColor"/></svg>';
   var CHEVRON_SVG = '<svg width="12" height="20" viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2 2 10l8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   /* ---------- Kopf ---------- */
-  function urgentCount() { return state.meds.filter(function (m) { return L.status(m, state.settings).level === 'urgent'; }).length; }
+  function urgentCount() { return openMeds().filter(function (m) { return L.status(m, state.settings).level === 'urgent'; }).length; }
   function countHtml(n) { return n > 0 ? '<span class="ph-count" aria-label="' + n + ' dringend">' + n + '</span>' : ''; }
   function pageHead() {
     function back(label, tab) { return '<button class="ph-back" data-act="tab" data-tab="' + tab + '" aria-label="Zurück: ' + label + '">' + CHEVRON_SVG + label + '</button>'; }
@@ -2126,11 +2138,11 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   }
   function viewHome() {
     var fm = fillModel(), sm = stockModel();
-    function tile(cls, tab, rgb, title, cap, sub, alert, warn) {
+    function tile(cls, tab, rgb, title, cap, sub, alert, warn, ord) {
       return '<button class="tile ' + cls + '" data-act="tab" data-tab="' + tab + '" style="' + tileStyle(rgb) + '">' + (alert ? ALERT_SVG : '') + '<span class="tile-title">' + title + '</span>' +
-        (cap ? '<span class="tile-cap">' + cap + '</span>' : '') + (sub ? '<span class="tile-sub">' + sub + '</span>' : '') + (warn ? '<span class="tile-warn">▲ Behälter unvollständig gefüllt!</span>' : '') + '</button>';
+        (cap ? '<span class="tile-cap">' + cap + '</span>' : '') + (sub ? '<span class="tile-sub">' + sub + '</span>' : '') + (warn ? '<span class="tile-warn">▲ Behälter unvollständig gefüllt!</span>' : '') + (ord ? '<span class="tile-ord">✉ ' + ord + '</span>' : '') + '</button>';
     }
-    return tokenBanner() + '<div class="tiles"><div class="tile-row">' + tile('t-fill', 'fill', fm.rgb, 'Medikamente richten', fm.cap, fm.sub, fm.alert, fm.warn) + tile('t-stock', 'overview', sm.rgb, 'Bestand', sm.cap, sm.sub, sm.alert) + '</div>' +
+    return tokenBanner() + '<div class="tiles"><div class="tile-row">' + tile('t-fill', 'fill', fm.rgb, 'Medikamente richten', fm.cap, fm.sub, fm.alert, fm.warn) + tile('t-stock', 'overview', sm.rgb, 'Bestand', sm.cap, sm.sub, sm.alert, false, sm.ord) + '</div>' +
       tile('t-plan', 'print', [207, 229, 244], 'Medikationsplan', '', '', false).replace('color:#14201e', 'color:#123f5e') +
       '<button class="tile t-set" data-act="tab" data-tab="settings" style="background:#f3dddb;color:#6a2b28"><span class="tile-title">Einstellungen</span></button></div>' + homePlanRow();
   }
@@ -2161,7 +2173,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       var short = outlook.filter(function (o) { return o.level === 'short'; }), due0 = L.nextFillDue(state.lastRun);
       var dueNote = due0 ? ' Befüllung spätestens am ' + due0.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + '.' : '';
       var items = outlook.map(function (o) {
-        var nm = '<b>' + esc(o.med.name) + '</b> ' + esc(o.med.strength);
+        var nm = '<b>' + esc(o.med.name) + '</b> ' + esc(o.med.strength) + orderedChip(o.med);
         return '<li><span class="dot ' + o.level + '" aria-hidden="true">●</span> ' + (o.level === 'short'
           ? nm + ': Bestand ' + fmt(o.total) + ' Stück (Reichweite ' + Math.floor(o.days) + ' Tage), nächste Befüllung braucht ' + fmt(o.need) + ' Stück. Es fehlen ' + fmt(o.missing) + ' Stück.'
           : nm + ': nach der nächsten Befüllung bleiben ' + fmt(o.rest) + ' Stück (Reichweite ' + Math.floor(o.restDays) + ' Tage).') + '</li>';
@@ -2174,7 +2186,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var table = '<div class="table"><div class="tr stock head"><div>Präparat</div><div>Plan</div><div>Bestand</div><div>Reichweite</div><div>Status</div><div></div></div>' +
       rows.map(function (r) {
         var m = r.m;
-        return '<div class="tr stock ' + r.st.level + '"><div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub">' + esc(m.effect) + '</div></div>' +
+        return '<div class="tr stock ' + r.st.level + '"><div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span>' + orderedChip(m) + '</div><div class="sub">' + esc(m.effect) + '</div></div>' +
           '<div class="num" title="Morgens–Mittags–Abends–Nacht">' + notation(m) + '</div><div>' + (L.isTracked(m) ? '<button type="button" class="stockbtn" data-act="stockFixOpen" data-id="' + m.id + '" aria-label="Bestand korrigieren: ' + esc(m.name) + '">' + stockText(m) + '</button>' : stockText(m)) + '</div><div>' + reachText(m) + '</div><div>' + chip(r.st.level) + '</div>' +
           '<div>' + (L.isTracked(m) ? '<button class="btn sm" data-act="receiveOpen" data-id="' + m.id + '">+ Eingang</button>' : '') + '</div></div>';
       }).join('') + '</div>';
@@ -2212,13 +2224,13 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
         else if (L.status(m, state.settings).level === 'ok') warn = '<button type="button" class="chip ok"' + fix + '>● Bestand ' + fmt(t) + '</button>';
         else warn = '<button type="button" class="chip bundle"' + fix + '>◆ Bestand ' + fmt(t) + '</button>';
       }
-      return '<div class="tr" style="grid-template-columns:minmax(180px,2fr) 1fr 1fr 1.6fr;"><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="num">' + fmt(L.dailyDose(m)) + ' pro Tag</div><div class="num"><b>' + L.pieceLabel(need) + '</b></div><div>' + warn + '</div></div>';
+      return '<div class="tr" style="grid-template-columns:minmax(180px,2fr) 1fr 1fr 1.6fr;"><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span>' + orderedChip(m) + '</div><div class="num">' + fmt(L.dailyDose(m)) + ' pro Tag</div><div class="num"><b>' + L.pieceLabel(need) + '</b></div><div>' + warn + '</div></div>';
     }).join('');
     var input = '<input type="text" inputmode="numeric" aria-label="Anzahl Tage" id="runDaysInput" data-field="runDays" value="' + days + '">';
     var lrs = lastRunShortfalls(), lastBanner = '';
     if (lrs.length) {
       lastBanner = '<div class="banner bad lastshort" role="alert"><div class="ol-body"><h3>Behälter unvollständig gefüllt!</h3><p>Beim letzten Durchgang (' + new Date(state.lastRun.ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ') fehlten:</p><ul>' +
-        lrs.map(function (x) { var m = getMed(x.medId); return '<li><b>' + esc(m ? m.name : x.name) + '</b>' + (m ? ' ' + esc(m.strength) : '') + ': Fehlbestand ' + fmt(x.shortfall) + ' Stück</li>'; }).join('') + '</ul></div><button class="btn" data-act="lastShortDone">Erledigt, Hinweis ausblenden</button></div>';
+        lrs.map(function (x) { var m = getMed(x.medId); return '<li><b>' + esc(m ? m.name : x.name) + '</b>' + (m ? ' ' + esc(m.strength) : '') + ': Fehlbestand ' + fmt(x.shortfall) + ' Stück' + (m ? orderedChip(m) : '') + '</li>'; }).join('') + '</ul></div><button class="btn" data-act="lastShortDone">Erledigt, Hinweis ausblenden</button></div>';
     }
     return lastBanner + '<section class="card stack"><div class="card-head"><h2>Durchgang vorbereiten</h2></div><div class="row"><span style="font-weight:600">Die Behälter werden gefüllt für</span>' +
       stepper('runDays', '', input, false) + '<span style="font-weight:600">Tage</span></div>' +
@@ -2253,7 +2265,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Präparat ' + (run.idx + 1) + ' von ' + run.queue.length + '</h2><button class="btn sm danger solid" data-act="runAbort">Durchgang abbrechen</button></div>' +
       '<div class="progress" role="group" aria-label="Fortschritt">' + prog + '</div>' +
       '<div class="fillgrid"><div class="stack">' + photo + '</div><div class="stack">' +
-      '<div class="namerow"><div><div class="pillname">' + esc(med.name) + '</div><div class="muted">' + esc(med.strength) + (med.effect ? ' · ' + esc(med.effect) : '') + '</div>' + (med.note ? '<div class="sub">' + esc(med.note) + '</div>' : '') + '</div>' +
+      '<div class="namerow"><div><div class="pillname">' + esc(med.name) + '</div><div class="muted">' + esc(med.strength) + (med.effect ? ' · ' + esc(med.effect) : '') + '</div>' + (isOrdered(med) ? '<div class="ordline">' + orderedChip(med) + '</div>' : '') + (med.note ? '<div class="sub">' + esc(med.note) + '</div>' : '') + '</div>' +
       (med.track === false ? '' : '<button class="btn" style="min-height:45px;font-size:.83rem;padding:0 14px;flex:none" data-act="stockFixOpen" data-id="' + med.id + '">' + (t === null ? 'Bestand erfassen' : 'Aktueller Bestand: ' + L.pieceLabel(t)) + '</button>') + '</div>' +
       '<div class="fillmid"><div class="stack"><div class="slots">' + slots + '</div>' +
       '<div><div class="need">' + L.pieceLabel(need) + '</div><div class="sub num">' + days + ' Tage × ' + fmt(daily) + ' pro Tag</div></div></div>' +
@@ -2271,7 +2283,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       var chipHtml = r && r.status === 'done' ? '<span class="chip ok">● ' + L.pieceLabel(r.pieces) + (r.deducted != null && Math.abs(r.deducted - r.pieces) > 1e-9 ? ' (' + fmt(r.deducted) + ' abgezogen)' : '') + '</span>' + (r.shortfall > 0 ? ' <span class="chip urgent">▲ ' + fmt(r.shortfall) + ' fehlten im Bestand</span>' : '') : '<span class="chip bundle">◆ Übersprungen</span>';
       return '<div class="tr" style="grid-template-columns:minmax(180px,2fr) 2fr auto;"><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div>' + chipHtml + '</div><div>' + (!r || r.status !== 'done' ? '<button class="btn sm" data-act="runJump" data-i="' + i + '">Nachholen</button>' : '<button class="btn sm quiet" data-act="runJump" data-i="' + i + '">Ändern</button>') + '</div></div>';
     }).join('');
-    var plan = L.orderPlan(state.meds, state.settings);
+    var plan = L.orderPlan(openMeds(), state.settings);
     var hint = plan.hint !== 'none' ? '<div class="banner ' + (plan.hint === 'urgent' ? 'bad' : 'warn') + '"><div><strong>' + (plan.hint === 'urgent' ? 'Nachbestellung nötig' : 'Sammelbestellung sinnvoll') + '</strong>' + (plan.urgent.length + plan.bundle.length) + ' Präparate haben die Schwelle bzw. das Bestellfenster erreicht.</div><button class="btn" data-act="runFinishOrder">Zur Bestellung</button></div>' : '';
     return '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Durchgang fertig</h2><span class="sub">' + done + ' gebucht, ' + skipped + ' übersprungen' + (short ? ', ' + short + ' mit Fehlmenge' : '') + '</span></div>' + hint + '<div class="table">' + rows + '</div></section>';
   }
@@ -2294,6 +2306,28 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   /* ---------- Aerzte / Empfaenger ---------- */
   function docById(id) { for (var i = 0; i < state.doctors.length; i++) if (state.doctors[i].id === id) return state.doctors[i]; return null; }
   function medDoc(m) { return m.doctorId ? docById(m.doctorId) : null; }
+  /* ---------- Bestellstatus: m.order = { at, packs, how } bleibt bis Eingang, Neuzaehlung oder Ruecknahme ---------- */
+  function isOrdered(m) { return !!(m && m.order && m.order.at); }
+  function dmy(ts, full) { var d = new Date(ts); return ('0' + d.getDate()).slice(-2) + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.' + (full ? d.getFullYear() : ''); }
+  function orderedChip(m) { return isOrdered(m) ? ' <span class="chip ordered" title="Bestellt am ' + dmy(m.order.at, true) + '">✉ bestellt ' + dmy(m.order.at) + '</span>' : ''; }
+  function openMeds() { return state.meds.filter(function (m) { return !isOrdered(m); }); }
+  function ridOf(m) { var d = medDoc(m); return d ? d.id : ''; }
+  function orderedBy(rid) { var l = state.meds.filter(function (m) { return isOrdered(m) && ridOf(m) === rid; }); return { n: l.length, at: l.reduce(function (a, m) { return Math.max(a, m.order.at); }, 0), meds: l }; }
+  function orderSummary() { var n = 0, r = {}; state.meds.forEach(function (m) { if (isOrdered(m)) { n++; r[ridOf(m)] = 1; } }); return { n: n, p: Object.keys(r).length }; }
+  function orderSummaryText() { var o = orderSummary(); return o.n ? o.n + (o.n === 1 ? ' Präparat' : ' Präparate') + ' bestellt bei ' + o.p + (o.p === 1 ? ' Praxis' : ' Praxen') : ''; }
+  function recipName(rid) { var rs = recipients(); for (var i = 0; i < rs.length; i++) if (rs[i].id === rid) return rs[i].name; return 'Ohne Zuordnung'; }
+  /* markiert die ausgewaehlten Praeparate einer Praxis als bestellt; eine offene Bestellung wird ergaenzt */
+  function markOrdered(rid, how) {
+    var items = medsOf(rid).filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; });
+    if (!items.length) return 0;
+    var at = Date.now();
+    items.forEach(function (m) { m.order = { at: at, packs: packsFor(m), how: how }; });
+    logPush({ type: 'order', text: 'Bestellung an ' + recipName(rid) + ' (' + how + '): ' + items.map(function (m) { return m.name + (m.strength ? ' ' + m.strength : '') + ' – ' + m.order.packs + ' Pack.'; }).join(', ') });
+    ui.orderSel = null; ui.orderPacks = {};
+    save();
+    return items.length;
+  }
+  function clearOrder(m) { if (!isOrdered(m)) return null; var o = m.order; delete m.order; return o; }
   function recipients() {
     var list = state.doctors.map(function (d) { return { id: d.id, doc: d, name: d.name || 'Ohne Namen' }; });
     if (!list.length || state.meds.some(function (m) { return !medDoc(m); })) list.push({ id: '', doc: null, name: list.length ? 'Ohne Zuordnung' : 'Ohne Empfänger' });
@@ -2304,13 +2338,13 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var rs = recipients(), i;
     for (i = 0; i < rs.length; i++) if (rs[i].id === ui.orderDoc) return rs[i];
     var best = rs[0];
-    for (i = 0; i < rs.length; i++) if (L.orderPlan(medsOf(rs[i].id), state.settings).preselect.length) { best = rs[i]; break; }
+    for (i = 0; i < rs.length; i++) if (L.orderPlan(medsOf(rs[i].id).filter(function (m) { return !isOrdered(m); }), state.settings).preselect.length) { best = rs[i]; break; }
     ui.orderDoc = best.id; return best;
   }
   function recipAddr(r) { var d = r.doc; return d ? { mailPractice: d.name, mailStreet: d.street, mailZip: d.zip, mailCity: d.city } : {}; }
   function fileTag(r) { return state.doctors.length > 1 && r.doc && r.doc.name ? '_' + r.doc.name.trim().replace(/[^A-Za-z0-9\u00c4\u00d6\u00dc\u00e4\u00f6\u00fc\u00df]+/g, '-').replace(/^-|-$/g, '') : ''; }
   function orderItems() {
-    var plan = L.orderPlan(state.meds, state.settings);
+    var plan = L.orderPlan(openMeds(), state.settings);
     if (ui.orderSel === null) { ui.orderSel = {}; plan.preselect.forEach(function (m) { ui.orderSel[m.id] = true; }); }
     return plan;
   }
@@ -2329,7 +2363,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var pk = m.packSize ? ' à ' + fmt(m.packSize) : ' (Größe fehlt)';
     var dc = medDoc(m); if (state.doctors.length > 1) info += ' · ' + (dc ? (dc.name || 'Ohne Namen') : 'ohne Praxis');
     return '<div class="tr ' + st.level + '" style="grid-template-columns:36px minmax(180px,2fr) 1.6fr auto;"><div><input type="checkbox" style="width:26px;height:26px;accent-color:var(--accent)" aria-label="' + esc(m.name) + ' bestellen" data-act="orderToggle" data-id="' + m.id + '"' + (on ? ' checked' : '') + '></div>' +
-      '<div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span></div><div class="sub num">' + info + '</div></div><div>' + chip(st.level) + '</div>' +
+      '<div><div class="name">' + esc(m.name) + ' <span class="muted">' + esc(m.strength) + '</span>' + orderedChip(m) + '</div><div class="sub num">' + info + '</div></div><div>' + chip(st.level) + '</div>' +
       '<div class="row" style="gap:8px">' + stepper('orderPacks', 'data-id="' + m.id + '"', '<input type="text" inputmode="numeric" aria-label="Packungen" data-field="orderPacks" data-id="' + m.id + '" value="' + packsFor(m) + '">', true) + '<span class="sub">Pack.' + pk + '</span></div></div>';
   }
   function orderDocHtml(items) {
@@ -2346,7 +2380,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2-dev 2026-12-11 22:13';
+  var APP_VERSION = '2-dev 2026-12-19 15:04';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -2390,16 +2424,19 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var rs = recipients();
     var opts = '<div class="rtiles" role="group" aria-label="Empfänger (Verschreiber)">' + rs.map(function (r) {
       var n = medsOf(r.id).filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; }).length;
-      return '<button class="rtile' + (r.id === cur.id ? ' on' : '') + '" data-act="orderDoc" data-id="' + esc(r.id) + '" aria-pressed="' + (r.id === cur.id) + '"><b>' + esc(r.name) + '</b><span>' + n + (n === 1 ? ' Präparat' : ' Präparate') + '</span></button>';
+      var ob = orderedBy(r.id), foot = '';
+      if (ob.n) foot += '<label class="rcheck"><input type="checkbox" checked data-act="orderUnmark" data-id="' + esc(r.id) + '"><span>Medikamente bestellt am ' + dmy(ob.at, true) + '<small>' + ob.n + (ob.n === 1 ? ' Präparat' : ' Präparate') + '</small></span></label>';
+      if (n) foot += '<button class="btn sm quiet rmark" data-act="orderMarkManual" data-id="' + esc(r.id) + '">Als bestellt markieren</button>';
+      return '<div class="rtile-wrap' + (r.id === cur.id ? ' on' : '') + '"><button class="rtile' + (r.id === cur.id ? ' on' : '') + '" data-act="orderDoc" data-id="' + esc(r.id) + '" aria-pressed="' + (r.id === cur.id) + '"><b>' + esc(r.name) + '</b><span>' + n + (n === 1 ? ' Präparat' : ' Präparate') + ' ausgewählt</span></button>' + (foot ? '<div class="rtile-foot">' + foot + '</div>' : '') + '</div>';
     }).join('') + '</div>';
     var rinfo = cur.doc ? [cur.doc.email || 'keine E-Mail-Adresse hinterlegt', L.addressLines(recipAddr(cur)).join(', ')].filter(Boolean).join(' \u00b7 ') : 'Keine Praxis zugeordnet. Praxen legst Du unter Einstellungen \u2192 \u00c4rzte an.';
     var pick = opts + '<p class="sub">' + esc(rinfo) + '</p>';
-    var out = intro + '<div class="orderwrap"><div class="orderlist">' + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst') + '</div><div class="orderside">';
+    var out = intro + '<div class="orderwrap"><div class="orderlist">' + group('Dringend', plan.urgent, winText) + group('Im Bestellfenster: mitbestellen', plan.bundle, fenster) + group('Weitere Präparate', plan.rest, 'ausreichend oder Bestand nicht erfasst') + group('Bereits bestellt', state.meds.filter(isOrdered), 'erneut auswählen ergänzt die Bestellung; Eingang unter „Bestand“ buchen') + '</div><div class="orderside">';
     out += '<section class="card stack"><div class="card-head" style="margin-bottom:0"><h2>Bestellliste <span class="sub" id="orderCount">(' + selTxt + ')</span></h2><span class="sub">Menge deckt ' + s.targetDays + ' Tage ab, mindestens 1 Packung</span></div>' +
       pick + '<p class="sub">Betreff: ' + esc(subject) + '</p>' +
       '<label class="field">Text<textarea readonly id="orderText" rows="' + Math.min(18, items.length + 8) + '">' + esc(text) + '</textarea><span class="hint">Betreff, Einleitung und Gruß (für alle Empfänger) unter Einstellungen \u2192 Allgemein.</span></label>' +
-      '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMail">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button><button class="btn"' + dis + ' data-act="orderPrint">' + printLabel() + '</button></div>' +
-      '<p class="sub">Alternativ zur Mail: „Drucken“ erstellt ein Blatt mit der Empfängeradresse im Kopf (AirPrint). Die Mail wird nicht automatisch gesendet. Du prüfst sie im Mailprogramm und sendest sie selbst. Eingang der Lieferung unter „Bestand“ mit „+ Eingang“ buchen.</p></section>';
+      '<div class="row"><a class="btn primary' + (items.length ? '' : ' hidden') + '" href="' + mail + '" data-act="orderMailSend">In Mail öffnen</a><button class="btn"' + dis + ' data-act="orderShare">Als Datei anhängen (.txt)</button><button class="btn"' + dis + ' data-act="orderCopy">Text kopieren</button><button class="btn"' + dis + ' data-act="orderPrint">' + printLabel() + '</button></div>' +
+      '<p class="sub">Alternativ zur Mail: „Drucken“ erstellt ein Blatt mit der Empfängeradresse im Kopf (AirPrint). Die Mail wird nicht automatisch gesendet. Du prüfst sie im Mailprogramm und sendest sie selbst. „In Mail öffnen“ markiert die Präparate als bestellt; wurde die Mail nicht gesendet, die Markierung in der Praxis-Kachel entfernen. Eingang der Lieferung unter „Bestand“ mit „+ Eingang“ buchen.</p></section>';
     return out + '</div></div>';
   }
 
@@ -2646,7 +2683,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     return m ? m[3] + '.' + m[2] + '.' + m[1] : (pl && pl.scannedAt ? new Date(pl.scannedAt).toLocaleDateString('de-DE') : '');
   }
   function ptStatus(p) {
-    return withPatient(p, function () { return { fm: fillModel(), sm: stockModel(), n: p.meds.filter(function (m) { return !m.retired; }).length }; });
+    return withPatient(p, function () { return { fm: fillModel(), sm: stockModel(), n: p.meds.filter(function (m) { return !m.retired; }).length, os: orderSummary() }; });
   }
   function ptCard(p) {
     var st = ptStatus(p), chips = [], fd = st.fm.days, run = p.id === state.current ? state.run : p.run;
@@ -2654,6 +2691,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     else if (fd !== null && fd <= 1) chips.push('<span class="chip urgent">▲ Richten ' + (fd < 0 ? 'überfällig' : fd === 0 ? 'heute' : 'morgen') + '</span>');
     else if (fd !== null) chips.push('<span class="chip ok">● Richten in ' + fd + ' Tagen</span>');
     if (st.fm.warn) chips.push('<span class="chip urgent">▲ Behälter unvollständig</span>');
+    if (st.os.n) chips.push('<span class="chip ordered">✉ ' + st.os.n + ' bestellt</span>');
     if (st.sm.level === 'critical') chips.push('<span class="chip urgent">▲ ' + esc(st.sm.cap) + '</span>');
     else if (st.sm.level === 'watch') chips.push('<span class="chip bundle">◆ ' + esc(st.sm.cap) + '</span>');
     var info = [p.dob ? 'geb. ' + esc(p.dob) : 'Geburtsdatum fehlt', st.n + (st.n === 1 ? ' Präparat' : ' Präparate'), p.plan ? 'Plan vom ' + esc(planDate(p.plan)) : 'kein eingelesener Plan'];
@@ -2966,7 +3004,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var med = getMed(e.medId);
     if (med && med.stock) {
       if (e.type === 'fill' && e.applied > 0) med.stock = L.restore(med.stock, med.packSize, e.applied);
-      else if (e.type === 'receive') med.stock = L.addPacks(med.stock, -e.packs);
+      else if (e.type === 'receive') { med.stock = L.addPacks(med.stock, -e.packs); if (e.order && !isOrdered(med)) med.order = e.order; }
     }
     e.reverted = true;
     if (state.run) for (var k in state.run.results) { if (state.run.results[k].logId === e.id) delete state.run.results[k]; }
@@ -3136,6 +3174,8 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       };
       if (!ui.modal.isNew) { var om = getMed(ui.modal.id); ['pzn', 'planKey', 'src', 'retired', 'prevDoses', 'retiredAt'].forEach(function (k) { if (om && om[k] !== undefined) m[k] = om[k]; }); if (m.retired && L.dailyDose(m) > 0) { m.retired = false; delete m.prevDoses; } }
       else m.src = 'manual';
+      var om0 = !ui.modal.isNew && getMed(ui.modal.id);
+      if (om0 && om0.order && L.totalStock(om0) === L.totalStock(m)) m.order = om0.order;   /* Bestand neu erfasst: Bestellmarkierung endet */
       if (ui.modal.isNew) { state.meds.push(m); }
       else {
         var old = getMed(ui.modal.id), idx = state.meds.indexOf(old);
@@ -3166,16 +3206,36 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       askConfirm('Bestand wirklich ändern?', m.name + ' ' + m.strength + ': Bestand von ' + (before === null ? 'nicht erfasst' : fmt(before) + ' Stück') + ' auf ' + fmt(n) + ' Stück setzen? Das entspricht ' + splitText(n, pack) + '.', 'Ja, Bestand setzen', true, function () {
         var mm = getMed(id); if (!mm) return;
         var b = L.totalStock(mm);
-        mm.stock = splitStock(n, pack);
-        logPush({ type: 'adjust', medId: mm.id, medName: mm.name, text: (b === null ? 'nicht erfasst' : fmt(b)) + ' → ' + fmt(n) + ' Stück' });
+        mm.stock = splitStock(n, pack); var po = clearOrder(mm);
+        logPush({ type: 'adjust', medId: mm.id, medName: mm.name, text: (b === null ? 'nicht erfasst' : fmt(b)) + ' → ' + fmt(n) + ' Stück' + (po ? ', Bestellmarkierung aufgehoben' : '') });
         ui.orderSel = null; ui.orderPacks = {}; save(); render(); showToast('Bestand gesetzt: ' + mm.name + ' ' + fmt(n) + ' Stück');
       });
     },
     receiveToEdit: function () { var id = ui.modal.id; ui.modal = null; actions.medEdit({ id: id }); },
+    orderMailSend: function () {
+      var n = markOrdered(curRecipient().id, 'Mail geöffnet');
+      if (n) setTimeout(function () { render(); showToast(n + (n === 1 ? ' Präparat' : ' Präparate') + ' als bestellt markiert'); }, 400);
+    },
+    orderMarkManual: function (d) {
+      var rid = d.id, n = medsOf(rid).filter(function (m) { return ui.orderSel && ui.orderSel[m.id]; }).length;
+      askConfirm('Als bestellt markieren?', n + (n === 1 ? ' ausgewähltes Präparat' : ' ausgewählte Präparate') + ' für ' + recipName(rid) + ' als bestellt markieren, z. B. nach einer Bestellung per Fax, Telefon oder Ausdruck.', 'Als bestellt markieren', false, function () {
+        markOrdered(rid, 'manuell'); render(); showToast('Als bestellt markiert');
+      });
+    },
+    orderUnmark: function (d, ev) {
+      var rid = d.id, ob = orderedBy(rid);
+      if (ev && ev.target) ev.target.checked = true;
+      askConfirm('Bestellung zurücknehmen?', 'Für ' + recipName(rid) + ' sind ' + ob.n + (ob.n === 1 ? ' Präparat' : ' Präparate') + ' seit ' + dmy(ob.at, true) + ' als bestellt markiert. Wenn keine Bestellung abgeschickt wurde, die Markierung entfernen. Die Präparate werden dann wieder zur Bestellung vorgeschlagen.', 'Markierung entfernen', true, function () {
+        ob.meds.forEach(clearOrder);
+        logPush({ type: 'order', text: 'Bestellung bei ' + recipName(rid) + ' zurückgenommen (' + ob.n + (ob.n === 1 ? ' Präparat' : ' Präparate') + ')' });
+        ui.orderSel = null; ui.orderPacks = {}; save(); render(); showToast('Bestellmarkierung entfernt');
+      });
+    },
     receiveConfirm: function () {
       var el = document.querySelector('[data-receive]'), n = Math.max(1, parseInt(el.value, 10) || 1), m = getMed(ui.modal.id);
       m.stock = L.addPacks(m.stock || { sealed: 0, open: 0 }, n);
-      logPush({ type: 'receive', medId: m.id, medName: m.name, packs: n });
+      var po = clearOrder(m);
+      logPush({ type: 'receive', medId: m.id, medName: m.name, packs: n, order: po || undefined });
       ui.modal = null; ui.orderSel = null; ui.orderPacks = {}; save(); renderModal(); render(); showToast(n + (n === 1 ? ' Packung' : ' Packungen') + ' gebucht: ' + m.name);
     },
 
@@ -3948,6 +4008,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     var el = ev.target.closest('[data-act]'); if (!el) return;
     var act = el.getAttribute('data-act');
     if (act === 'orderMail') return;
+    if (act === 'orderMailSend') { actions.orderMailSend(el.dataset); return; }   /* Link oeffnet das Mailprogramm */
     if (el.tagName === 'INPUT' && el.type === 'checkbox') return; /* checkbox: change-Ereignis */
     if (el.disabled) return;
     if (actions[act]) { if (el.tagName === 'A') ev.preventDefault(); actions[act](el.dataset, ev); }
@@ -3955,6 +4016,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   document.addEventListener('change', function (ev) {
     var el = ev.target;
     if (el.matches('input[type=checkbox][data-act="orderToggle"]')) { actions.orderToggle(el.dataset, ev); return; }
+    if (el.matches('input[type=checkbox][data-act="orderUnmark"]')) { actions.orderUnmark(el.dataset, ev); return; }
     if (el.id === 'photoInput') {
       var f = el.files && el.files[0]; el.value = ''; if (!f || !ui.photoTarget) return;
       var tgt = ui.photoTarget;
