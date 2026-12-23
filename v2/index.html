@@ -294,7 +294,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
 .banner.lastshort ul { margin: 0; padding-left: 1.2em; }
 .banner.lastshort .ol-body { flex: 1 1 420px; min-width: 0; }
 
-/* Testmodus: Code einlesen */
+/* Kamera und Auswertung beim Plan einlesen */
 .scanstage { display: none; position: relative; width: 100%; max-width: 760px; background: #000; border-radius: 12px; overflow: hidden; }
 .scanstage.on { display: block; }
 .scanstage video, .scanstage .scan-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -2380,7 +2380,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       (outro ? '<p class="od-text od-outro">' + esc(outro) + '</p>' : '') + '</div>';
   }
   /* Home-Bildschirm-App auf iOS: window.print() bleibt dort ohne Wirkung -> PDF ueber das Teilen-Menue */
-  var APP_VERSION = '2-dev 2026-12-19 15:04';
+  var APP_VERSION = '2-dev 2026-12-23 18:03';
   var STANDALONE = (function () {
     try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
   })();
@@ -2478,8 +2478,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       '<label class="field">Schwellen rechnen in<select data-set="mode"><option value="days"' + (s.mode === 'days' ? ' selected' : '') + '>Tagen Reichweite (empfohlen)</option><option value="pieces"' + (s.mode === 'pieces' ? ' selected' : '') + '>Stück</option></select><span class="hint">Tage ber\u00fccksichtigen, dass Pr\u00e4parate unterschiedlich viele Tabletten pro Tag brauchen.</span></label>' +
       numField('Dringend ab Reichweite unter (Tage)', 'urgentDays', 'Gilt im Tage-Modus. Sinnvoll: Durchgang plus Lieferzeit.') + numField('Bestellfenster bis Reichweite (Tage)', 'bundleDays', 'Tage-Modus: Präparate darunter werden mitbestellt.') +
       numField('Bestellfenster bis Bestand (Stück)', 'bundlePieces', 'Stück-Modus, z. B. 30.') + numField('Sammelbestellung ab Anzahl Präparaten', 'bundleMinCount', 'Ohne dringendes Präparat wird ab dieser Zahl im Fenster eine Sammelbestellung vorgeschlagen.') +
-      numField('Bestellmenge deckt (Tage)', 'targetDays', 'Packungszahl wird daraus vorgeschlagen.') + '</div></section>' +
-      '<section class="card stack"><h2>Testmodus</h2><p class="sub">Schaltet Prüfwerkzeuge frei, aktuell das Einlesen des Medikationsplan-Codes mit der Kamera (nur zur Qualitätskontrolle). Gilt nur für dieses Gerät und wird nicht gesichert.</p><div class="row"><button class="btn' + (ui.testMode ? ' primary' : '') + '" data-act="testModeToggle">' + (ui.testMode ? 'Testmodus ist an: ausschalten' : 'Testmodus einschalten') + '</button></div></section>';
+      numField('Bestellmenge deckt (Tage)', 'targetDays', 'Packungszahl wird daraus vorgeschlagen.') + '</div></section>';
   }
   function viewBackup() {
     if (SRV.on) return viewSrvBackup();
@@ -2511,12 +2510,12 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   function viewSettings() {
     var base = SRV.on ? SUBS.concat([['account', 'Mein Konto']], isAdmin() ? [['users', 'Benutzer'], ['audit', 'Zugriffe']] : []) : SUBS;
     if (SRV.on && !isAdmin() && (ui.sub === 'users' || ui.sub === 'audit')) ui.sub = 'general';
-    var subs = (ui.testMode ? base.concat([['scan', 'Code einlesen (Test)']]) : base).filter(function (t) { return curP() || !PT_SUBS[t[0]]; });
+    var subs = base.filter(function (t) { return curP() || !PT_SUBS[t[0]]; });
     if (!curP() && PT_SUBS[ui.sub]) ui.sub = 'general';
     var nav = '<nav class="subtabs" aria-label="Einstellungen">' + subs.map(function (t) {
       return '<button class="subtab" data-act="sub" data-sub="' + t[0] + '"' + (ui.sub === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>';
     }).join('') + '</nav>';
-    var body = ui.sub === 'doctors' ? viewDoctors() : ui.sub === 'plan' ? viewPlan() : ui.sub === 'log' ? viewLog() : ui.sub === 'backup' ? viewBackup() : ui.sub === 'account' && SRV.on ? viewAccount() : ui.sub === 'users' && isAdmin() ? viewUsers() : ui.sub === 'audit' && isAdmin() ? viewAudit() : ui.sub === 'catalog' ? viewCatalog() : ui.sub === 'scan' && ui.testMode ? viewScan() : viewGeneral();
+    var body = ui.sub === 'doctors' ? viewDoctors() : ui.sub === 'plan' ? viewPlan() : ui.sub === 'log' ? viewLog() : ui.sub === 'backup' ? viewBackup() : ui.sub === 'account' && SRV.on ? viewAccount() : ui.sub === 'users' && isAdmin() ? viewUsers() : ui.sub === 'audit' && isAdmin() ? viewAudit() : ui.sub === 'catalog' ? viewCatalog() : viewGeneral();
     return nav + body + '<p class="sub" style="text-align:center;margin:18px 0 6px">Version ' + APP_VERSION + ' \u00b7 ' + (STANDALONE ? 'Home-Bildschirm-App' : 'Browser') + '</p>';
   }
 
@@ -2967,7 +2966,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     app.className = ui.tab === 'home' ? 'is-home' : '';
     app.innerHTML = header() + (ui.tab === 'home' ? '<main class="home">' : '<main>') + views[ui.tab]() + '</main>';
     fitPaper();
-    if ((ui.tab === 'settings' && ui.sub === 'scan' && ui.testMode) || ui.tab === 'import') scanMount(); else if (scan.live) scanStop();
+    if (ui.tab === 'import') scanMount(); else if (scan.live) scanStop();
   }
   /* Plan-Vorschau (A4 quer) passt sich der Breite an: im Hochformat verkleinert statt abgeschnitten */
   function fitPaper() {
@@ -3039,9 +3038,7 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
   var actions = {
     tab: function (d) { go(d.tab); },
     sub: function (d) { ui.sub = d.sub; render(); },
-    testModeToggle: function () { ui.testMode = !ui.testMode; try { localStorage.setItem(TEST_KEY, ui.testMode ? '1' : '0'); } catch (e) { /* optional */ } if (!ui.testMode && ui.sub === 'scan') ui.sub = 'general'; render(); showToast(ui.testMode ? 'Testmodus an' : 'Testmodus aus'); },
     scanLive: function () { if (scan.live) { scanStop(); render(); scanSay('Kamera angehalten.'); } else scanStart(); },
-    scanReset: function () { scan.stats = { frames: 0, hits: 0, ms: 0, errRatio: [] }; scan.last = null; scan.out.innerHTML = ''; scanSay('Zähler zurückgesetzt.'); },
     ptOpen: function (d) { activate(d.id); go('home'); },
     ptNew: function () { ui.modal = { type: 'patient', isNew: true, draft: { title: '', given: '', family: '', dob: '', group: ui.lastGroup || '', planIssuer: '', archived: false } }; renderModal(); },
     ptEdit: function (d) { var p = ptById(d.id); if (!p) return; ui.modal = { type: 'patient', id: p.id, isNew: false, draft: { title: p.title, given: p.given, family: p.family, dob: p.dob, group: p.group, planIssuer: p.planIssuer, archived: p.archived } }; renderModal(); },
@@ -3489,9 +3486,8 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
     img.src = url;
   }
 
-  /* ---------- Testmodus: Code einlesen (Qualitaetskontrolle, nichts wird gespeichert oder importiert) ---------- */
-  var TEST_KEY = 'mediplan2.testmode';
-  ui.testMode = (function () { try { return localStorage.getItem(TEST_KEY) === '1'; } catch (e) { return false; } })();
+  /* ---------- Kamera und Bildauswertung fuer "Plan einlesen" ---------- */
+  try { localStorage.removeItem('mediplan2.testmode'); } catch (e) { /* frueherer Testmodus */ }
   var scan = { live: false, stream: null, timer: null, busy: false, stats: { frames: 0, hits: 0, ms: 0, errRatio: [] }, last: null, video: null, overlay: null, frame: null, out: null, srcLabel: '', msg: '' };
   function scanEls() {
     if (!scan.video) {
@@ -3500,19 +3496,6 @@ details ol { margin: 6px 0 6px 18px; padding: 0; }
       scan.frame = document.createElement('canvas');
       scan.out = document.createElement('div'); scan.out.className = 'stack';
     }
-  }
-  function viewScan() {
-    scan.mode = 'qc';
-    var hasCam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-    return '<section class="card stack"><h2>Code einlesen (Testmodus)</h2>' +
-      '<p class="sub">Nur zur Qualitätskontrolle des Lesemoduls für den bundeseinheitlichen Medikationsplan (2D-Code, Data Matrix). Es wird nichts gespeichert und nichts in die App übernommen; das Ergebnis verschwindet beim Verlassen dieser Seite.</p>' +
-      '<div class="row">' + (hasCam ? '<button class="btn primary" data-act="scanLive">' + (scan.live ? 'Kamera anhalten' : 'Kamera starten') + '</button>' : '<span class="muted">Kamerazugriff ist in diesem Browser nicht verfügbar.</span>') +
-      '<label class="btn" style="cursor:pointer">Foto aufnehmen<input type="file" id="scanShot" accept="image/*" capture="environment" hidden></label>' +
-      '<label class="btn" style="cursor:pointer">Bild oder Screenshot wählen<input type="file" id="scanFile" accept="image/*" hidden></label>' +
-      '<button class="btn quiet" data-act="scanReset">Zähler zurücksetzen</button></div>' +
-      '<p class="sub">PZN-Katalog: ' + Object.keys(state.catalog).length + ' Einträge (Einstellungen → PZN-Katalog).</p>' +
-      '<div id="scanStage" class="scanstage"></div><div id="scanMsg" class="sub"></div></section>' +
-      '<div id="scanOut"></div>';
   }
   function scanMount() {
     scanEls();
